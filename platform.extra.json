@@ -1,0 +1,5 @@
+{
+  "loopback_only": [
+    "tcp 27018"
+  ]
+}

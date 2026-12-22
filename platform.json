@@ -9,6 +9,9 @@
    ]
   }
  ],
+ "loopback_only": [
+  "tcp 27018"
+ ],
  "ports": [
   {
    "node": "supermicro",
