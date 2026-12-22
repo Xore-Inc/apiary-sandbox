@@ -105,6 +105,7 @@ jobs:
           docker build -t ci/inetsim sandbox/windows/gateway/inetsim
           docker build -t ci/netgw sandbox/netgw
           sandbox/netgw/image-smoke.sh --inetsim ci/inetsim --netgw ci/netgw
+          docker build -t ci/sandbox-tcpdump sandbox/windows/gateway/tcpdump
 
   images:
     uses: Xore-Inc/apiary-build/.github/workflows/reuse-images.yml@ea981727b4a14bc39d6234f03a90ab6699053694
