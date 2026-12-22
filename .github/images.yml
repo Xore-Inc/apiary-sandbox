@@ -1,5 +1,17 @@
-# Images published as ghcr.io/xore-inc/honeypot-<image>. The rows (ghosts-api,
-# ghosts-client, inetsim, sandbox-tcpdump) are added one change at a time once this
-# repository has write access to their packages. The netgw gateway image is built on
-# the sandbox host and is not published.
-images: []
+# Images published as ghcr.io/xore-inc/honeypot-<image>. APIARY must stop publishing a
+# name before its row is merged here: one publisher per package. The netgw gateway image
+# is built on the sandbox host and is not published. The two GHOSTS images are smoke
+# tested together by the "GHOSTS images start and enrol" job in ci.yml.
+images:
+  - image: ghosts-api
+    context: sandbox/ghosts
+    dockerfile: Dockerfile.api-prep
+  - image: ghosts-client
+    context: sandbox/ghosts
+    dockerfile: Dockerfile.client-prep
+  - image: inetsim
+    context: sandbox/windows/gateway/inetsim
+    smoke: sandbox/smoke/inetsim.sh
+  - image: sandbox-tcpdump
+    context: sandbox/windows/gateway/tcpdump
+    smoke: sandbox/smoke/sandbox-tcpdump.sh
