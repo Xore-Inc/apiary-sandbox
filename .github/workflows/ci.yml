@@ -1,0 +1,128 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gates:
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-gates.yml@ea981727b4a14bc39d6234f03a90ab6699053694
+    permissions:
+      contents: read
+      pull-requests: read
+
+  main-green:
+    if: github.event_name == 'pull_request'
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-main-green.yml@ea981727b4a14bc39d6234f03a90ab6699053694
+    permissions:
+      actions: read
+      contents: read
+    with:
+      workflows: ci.yml codeql.yml
+
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          python-version: "3.15.2"
+      - name: Install tools
+        run: |
+          uv venv -p 3.15.2 "$RUNNER_TEMP/venv"
+          . "$RUNNER_TEMP/venv/bin/activate"
+          uv pip install pytest pyyaml
+          echo "$RUNNER_TEMP/venv/bin" >>"$GITHUB_PATH"
+      - name: Sandbox tests
+        run: |
+          python sandbox/test_guest_clean_strings.py -v
+          python sandbox/test_worker_lock.py -v
+          python sandbox/test_worker_queue.py -v
+          for t in sandbox/test_egress_summary.py sandbox/test_export_process_tree.py \
+            sandbox/test_export_result_iocs.py sandbox/test_forensic_egress_allowlist.py \
+            sandbox/test_honeypot_sandbox_purge.py; do
+            python "$t" -v
+          done
+          python -m pytest sandbox/test_guest_interact.py -q
+          for d in sandbox/netgw sandbox/ids sandbox/windows/orchestrate sandbox/ghosts/orchestrate sandbox/live/tests; do
+            python -m unittest discover -s "$d" -p 'test_*.py' -v
+          done
+          python sandbox/windows/vnc-bridge/tests/test_server.py
+          python sandbox/cape/worker/tests/test_cape_worker.py
+      - name: Evidence storage and documentation tests
+        run: |
+          python analysis/tests/test_procmon_cdc_store.py -v
+          python analysis/tests/test_archive_diagnostics.py -v
+          python analysis/tests/test_cdc_dedup_prototype.py -v
+          python -m pytest scripts/tests tests/docs -q
+
+  shell:
+    name: Shell tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sandbox shell tests
+        run: |
+          for t in sandbox/windows/tests/*.sh; do
+            echo "=== $t ==="
+            bash "$t"
+          done
+      - name: Vendored GHOSTS has no third-party domains
+        run: bash scripts/check-ghosts-vendored-egress.sh
+
+  gateway:
+    name: Egress gateway images behave under load
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          docker build -t ci/inetsim sandbox/windows/gateway/inetsim
+          docker build -t ci/netgw sandbox/netgw
+          sandbox/netgw/image-smoke.sh --inetsim ci/inetsim --netgw ci/netgw
+
+  images:
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-images.yml@ea981727b4a14bc39d6234f03a90ab6699053694
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+
+  gate:
+    name: CI gate
+    needs: [gates, main-green, python, shell, gateway, images]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "gates, main-green, python, shell, gateway, images: $RESULTS"
+          case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac

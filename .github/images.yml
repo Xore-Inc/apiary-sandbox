@@ -1,0 +1,13 @@
+# Images published as ghcr.io/xore-inc/honeypot-<image>. The netgw gateway image is
+# built on the sandbox host and is not published.
+images:
+  - image: ghosts-api
+    context: sandbox/ghosts
+    dockerfile: Dockerfile.api-prep
+  - image: ghosts-client
+    context: sandbox/ghosts
+    dockerfile: Dockerfile.client-prep
+  - image: inetsim
+    context: sandbox/windows/gateway/inetsim
+  - image: sandbox-tcpdump
+    context: sandbox/windows/gateway/tcpdump

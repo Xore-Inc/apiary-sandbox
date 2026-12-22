@@ -1,0 +1,19 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: weekly}
+    commit-message: {prefix: ci}
+  - package-ecosystem: docker
+    directories:
+      - /sandbox/ghosts
+      - /sandbox/netgw
+      - /sandbox/windows/gateway/inetsim
+      - /sandbox/windows/gateway/tcpdump
+    schedule: {interval: weekly}
+    commit-message: {prefix: deps}
+  - package-ecosystem: pip
+    directories:
+      - /sandbox/netgw
+    schedule: {interval: weekly}
+    commit-message: {prefix: deps}
