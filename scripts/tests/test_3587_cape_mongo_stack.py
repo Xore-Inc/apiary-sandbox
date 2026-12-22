@@ -1,10 +1,11 @@
 """#3587: CAPE's MongoDB as the swarm stack `cape-mongo`.
 
 Pins what the cutover relies on: the Compose image and volume by name, the
-host port CAPE reads (127.0.0.1:27018, from its reporting override) on the
-guard's loopback-only list, and the Compose file as a legacy-only rollback.
+host port CAPE reads (127.0.0.1:27018, from its reporting override) declared
+loopback-only in platform.extra.json (APIARY builds the guard's list from it), and the Compose file as a legacy-only rollback.
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -15,17 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STACK = ROOT / "swarm/stacks/cape-mongo/stack.yml"
 COMPOSE = ROOT / "sandbox/cape/compose.yml"
 REPORTING = ROOT / "sandbox/cape/capev2-overrides/conf/reporting.conf.d/50-apiary.conf"
-LOOPBACK = ROOT / "ops/firewall/hosts/homeserver-swarm-loopback-ports.txt"
-HUB = ROOT / "ops/firewall/hosts/homeserver-swarm-host-ports.txt"
-
-
-def port_rows(path: Path) -> set[tuple[str, int]]:
-    rows = set()
-    for line in path.read_text().splitlines():
-        parts = line.split()
-        if len(parts) == 2 and not parts[0].startswith("#"):
-            rows.add((parts[0], int(parts[1])))
-    return rows
+EXTRA = ROOT / "platform.extra.json"
 
 
 class CapeMongoStackTest(unittest.TestCase):
@@ -45,8 +36,7 @@ class CapeMongoStackTest(unittest.TestCase):
             self.mongo["ports"],
             [{"target": 27017, "published": cape_port, "protocol": "tcp", "mode": "host"}],
         )
-        self.assertIn(("tcp", cape_port), port_rows(LOOPBACK))
-        self.assertNotIn(("tcp", cape_port), port_rows(HUB))
+        self.assertIn(f"tcp {cape_port}", json.loads(EXTRA.read_text())["loopback_only"])
 
     def test_compose_volume_kept_by_name(self) -> None:
         self.assertEqual(

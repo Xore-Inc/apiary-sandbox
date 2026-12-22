@@ -76,7 +76,7 @@ class TargetTest(unittest.TestCase):
         self.services = dict(re.findall(r'"([a-z-]+)=([^"]+)"', block))
 
     def test_the_backend_tasks_are_probed_on_their_listen_ports(self):
-        stack = yaml.safe_load((ROOT / "swarm/stacks/backend-api/stack.yml").read_text())
+        stack = yaml.safe_load((ROOT / "pinned/backend-api.stack.yml").read_text())
         for label, service in (("backend-api", "api"), ("backend-mounted", "mounted")):
             port = stack["services"][service]["environment"]["LISTEN_ADDR"].rsplit(":", 1)[1]
             self.assertEqual(self.services[label], f"backend-api_{service}:{port}")

@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+sandbox/results/
+sandbox/windows/packer/pxe/ipxe/
+sandbox/windows/packer/pxe/ipxe.efi
+sandbox/windows/packer/pxe/ipxe.efi.unsigned
+*.qcow2
+*.iso
+*.pcap
+*.pcapng

@@ -1,0 +1,5 @@
+# Images published as ghcr.io/xore-inc/honeypot-<image>. The rows (ghosts-api,
+# ghosts-client, inetsim, sandbox-tcpdump) are added one change at a time once this
+# repository has write access to their packages. The netgw gateway image is built on
+# the sandbox host and is not published.
+images: []

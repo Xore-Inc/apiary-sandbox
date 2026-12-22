@@ -1,0 +1,2 @@
+history:
+  sandbox/prepare-linux-base.sh: the public fingerprint of Ubuntu's cloud-image signing key, pinned on purpose

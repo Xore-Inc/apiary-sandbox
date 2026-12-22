@@ -32,8 +32,9 @@ def internal_services(path: Path) -> tuple:
     raise AssertionError(f"{path.name}: no INTERNAL_SERVICES")
 
 
-def stack_port(stack: str, service: str) -> int:
-    doc = yaml.safe_load((ROOT / "swarm" / "stacks" / stack / "stack.yml").read_text())
+def stack_port(service: str) -> int:
+    # apiary-backend owns the stack; pinned/SOURCE.json says which version this is.
+    doc = yaml.safe_load((ROOT / "pinned" / "backend-api.stack.yml").read_text())
     return int(doc["services"][service]["environment"]["LISTEN_ADDR"].rsplit(":", 1)[1])
 
 
@@ -47,7 +48,7 @@ class IsolationTargetsTest(unittest.TestCase):
             with self.subTest(service=service):
                 regex, port = table[label]
                 self.assertTrue(re.match(regex, f"backend-api_{service}.1.abcdef"))
-                self.assertEqual(port, stack_port("backend-api", service))
+                self.assertEqual(port, stack_port(service))
 
     def test_no_retired_compose_name_is_left(self):
         for path in VERIFIERS:

@@ -1,0 +1,8 @@
+{
+  "backend-api.stack.yml": {
+    "repo": "Xore-Inc/apiary-backend",
+    "path": "stacks/backend-api/stack.yml",
+    "commit": "aa65b5abf8b79087279e4f28eae29be26bd7f843",
+    "sha256": "ca0f48c4e66201deba08da882578c4a21959231928b57a039973865c6d86e7db"
+  }
+}
