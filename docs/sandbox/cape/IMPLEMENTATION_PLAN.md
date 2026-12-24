@@ -195,7 +195,7 @@ differently-configured venv without saying so.
   unit) — [#318]
   - Watches `CAPE_REQUEST_DIR` for `{sha256}.request` files written by
     the backend-service's
-    [`workbench_orchestrator.rs`](../../../arcane/home/honeypot-dashboard/backend-service/src/workbench_orchestrator.rs)
+    [`workbench_orchestrator.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/workbench_orchestrator.rs)
     "cape" analyzer
   - `cape-worker.py`: submits the sample to CAPE's own `apiv2`
     (`/apiv2/tasks/create/file/`), polls `/apiv2/tasks/status/{id}/` until
@@ -251,7 +251,7 @@ human, the same reasoning `windows-ghosts`'s own loud, opt-in-only framing
 already documents for its own WAN-permitted route.
 
 That entry is the backend-service's
-[`workbench_domain.rs`](../../../arcane/home/honeypot-dashboard/backend-service/src/workbench_domain.rs)
+[`workbench_domain.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/workbench_domain.rs)
 `cape` `WorkbenchAnalyzer`: `display_name: "CAPE sandbox"`,
 `accepted_kinds: ["windows"]`, `applicable: windows_applicable`,
 `confirmation: "detonation"`, `detonates: true`, `required_role: "admin"`,

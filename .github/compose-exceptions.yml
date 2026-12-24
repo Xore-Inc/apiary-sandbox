@@ -1,0 +1,14 @@
+# What the Compose and stack files grant on purpose (apiary-build
+# tools/check-compose-misconfig.py). Reasons carried over from APIARY.
+- file: docker-compose.sandbox.yml
+  service: zeek
+  rule: C002
+  reason: sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace
+- file: docker-compose.sandbox.yml
+  service: suricata
+  rule: C002
+  reason: sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace
+- file: docker-compose.sandbox.yml
+  service: tcpdump
+  rule: C002
+  reason: sandbox sniffers watch the sandbox bridge, which lives in the host's network namespace
