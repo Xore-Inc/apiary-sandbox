@@ -281,7 +281,7 @@ point) is entirely independent of the Windows/Linux determination above.
 ## Research: Golden Image vs Snapshots
 
 See full comparison:
-[`docs/kvm-snapshot-vs-golden-image.md`](../../kvm-snapshot-vs-golden-image.md)
+[Decisions](https://github.com/Xore-Inc/APIARY/blob/main/docs/understand/decisions.md)
 
 ### TL;DR for this project
 
