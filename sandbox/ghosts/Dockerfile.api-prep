@@ -117,6 +117,9 @@ ARG commit
 ENV COMMIT=$commit
 COPY --from=dev /app/dist /app
 WORKDIR /app
+# The server writes only its log folder (nlog.config, relative to /app); the
+# program and its config stay root's (apiary-sandbox#11).
+RUN mkdir logs && chown "$APP_UID" logs
 
 LABEL "product"="GHOSTS API"
 LABEL "maintainer"="Dustin Updyke <ddupdyke[-@-]sei.cmu.edu>"
@@ -125,5 +128,8 @@ LABEL "version"="GHOSTS API (Swagger stripped, see #2257)"
 EXPOSE 5000
 ENV ASPNETCORE_URLS=http://*:5000 \
     ASPNETCORE_ENVIRONMENT=Production
+
+# The image's own unprivileged user "app" (uid 1654); HOME is /home/app.
+USER $APP_UID
 
 CMD ["dotnet", "ghosts.api.dll"]
