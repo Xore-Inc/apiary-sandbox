@@ -262,7 +262,7 @@ repository.
 | Sample process | uid 1500, `setpriv --no-new-privs`, under `strace -ff`, `timeout 120s` (TERM, then KILL 10 s later). The guest kernel is the only one the sample can attack. |
 | Host confinement | QEMU runs as `qemu` under SELinux sVirt (host is `Enforcing`); the libguestfs appliance that injects and extracts also uses the libvirt backend, so it is confined the same way. |
 | Time limit | 240 s host deadline, then `virsh destroy`. The worker unit has `TimeoutStartSec=20min`. |
-| Evidence | Host-side `tcpdump` on `virbr-hpsbx` filtered to the job's MAC (`network.pcap`, full frames, bounded to 2,000,000 packets per run, about 3 GB at most, `SANDBOX_PCAP_MAX_PACKETS`; #3985), guest-side capture, strace per process, process/socket/file snapshots, INetSim's `service.log`. Since #4047 also `egress-any.pcap`: `tcpdump -i any` of the sandbox subnet on every host interface (256-byte snaplen, 200,000 packets), summarised per interface in `egress-summary.json` and `report.json` `egress` by `egress-summary.py`, which reads the interface index from each packet (the guest's tap is gone by the time `tcpdump -r` would name it). `off_bridge_packets` is the egress figure: packets on anything but the bridge and the guest's tap; an interface no snapshot names counts as egress. Raw results stay root-only in `results/` (30-day retention); a bounded JSON report goes to `export/`. |
+| Evidence | Host-side `tcpdump` on `virbr-hpsbx` filtered to the job's MAC (`network.pcap`, full frames, bounded to 2,000,000 packets (`SANDBOX_PCAP_MAX_PACKETS`, #3985) and 8 GiB (`SANDBOX_PCAP_MAX_BYTES`, also the Windows guest capture) per run; Zeek logs and Suricata output stop at 2 GiB per file (`SANDBOX_ZEEK_MAX_BYTES`, `SANDBOX_IDS_MAX_OUTPUT_BYTES`); `report.json` and the export list what was cut in `evidence_cut`, the screen recording is not limited by these (#5273)), guest-side capture, strace per process, process/socket/file snapshots, INetSim's `service.log`. Since #4047 also `egress-any.pcap`: `tcpdump -i any` of the sandbox subnet on every host interface (256-byte snaplen, 200,000 packets), summarised per interface in `egress-summary.json` and `report.json` `egress` by `egress-summary.py`, which reads the interface index from each packet (the guest's tap is gone by the time `tcpdump -r` would name it). `off_bridge_packets` is the egress figure: packets on anything but the bridge and the guest's tap; an interface no snapshot names counts as egress. Raw results stay root-only in `results/` (30-day retention); a bounded JSON report goes to `export/`. |
 
 ### Network
 
@@ -427,6 +427,14 @@ its host offers the guest nothing at all. Neither network has a NAT
 matches the bridge or its subnet. `bridge-isolation.sh verify <cape|windows>`
 renders the repo table in a throwaway network namespace and compares it with
 the live one rule by rule, so any drift fails the gate.
+
+CAPE's INetSim (`sbx-cape-inetsim`) has a health check that asks its own
+resolver a name over UDP and TCP; while it fails, or the container is not
+running, the analyzer readiness report shows the CAPE route as not ready
+(#4057). The CAPE worker restarts the container before every analysis (#4060),
+and the container removes its own stale pidfile, so `docker restart` works too.
+The cause of the old failure was unreaped DNS query children filling the
+container's `pids_limit` (fixed in the image by #4363 and #4646).
 
 `virbr-ghosts` is deliberately not on this list: it is a NAT network by
 design (`sandbox/ghosts/network.xml`). See #4048 for the open decision.
