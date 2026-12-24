@@ -3,4 +3,4 @@
 # high-severity advisories; 1.9.x fixes them. Checked before this landed:
 # mitmproxy's QUIC and HTTP/3 layers import against it, mitmdump proxies HTTP
 # and HTTPS, and it starts an HTTP/3 reverse listener. Drop the override once mitmproxy's own pin moves.
-aioquic==1.9.3
+aioquic==1.10.0
