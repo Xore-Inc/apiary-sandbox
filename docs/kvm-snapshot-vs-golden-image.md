@@ -320,13 +320,13 @@ plainly, because both are load-bearing:
 - **Isolation is not one missing `<forward>` element.** It is that, plus an
   `internal: true` macvlan, plus a Phase 0 iptables DROP pair, and INetSim runs
   as a container on the bridge rather than as a host service. See
-  [`honeypot-network-isolation.md`](honeypot-network-isolation.md) and
+  [`honeypot-network-isolation.md`](https://github.com/Xore-Inc/APIARY/blob/main/docs/honeypot-network-isolation.md) and
   [`kvm-network-traffic-analysis.md`](kvm-network-traffic-analysis.md).
 
 Host hardening (AppArmor enforcing, no clipboard channel or USB redirection on
 analysis domains, `memtune`/`cputune` limits, a separate storage path for
 golden images) is host-only procedure; it is summarised in
-[`honeypot-network-isolation.md`](honeypot-network-isolation.md) §4 rather than
+[`honeypot-network-isolation.md`](https://github.com/Xore-Inc/APIARY/blob/main/docs/honeypot-network-isolation.md) §4 rather than
 duplicated here.
 
 The golden image has been built and the `win11-sandbox` domain boots

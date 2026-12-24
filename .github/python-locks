@@ -1,0 +1,3 @@
+# One entry per hash-pinned lock: the requirements file or folder, then extra resolver
+# flags (apiary-build tools/python-locks.sh). netgw builds on trixie's python3.
+sandbox/netgw/requirements.txt --python-version 3.13 --override sandbox/netgw/overrides.txt

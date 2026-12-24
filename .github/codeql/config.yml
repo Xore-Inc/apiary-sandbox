@@ -1,0 +1,3 @@
+paths-ignore:
+  # Third-party libraries in the vendored GHOSTS source.
+  - sandbox/ghosts/vendor/ghosts-src/Ghosts.Api/wwwroot/lib

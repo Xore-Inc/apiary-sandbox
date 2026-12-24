@@ -1,0 +1,14 @@
+name: Base image pins
+
+on:
+  schedule:
+    - cron: "50 4 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  pins:
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-base-pins.yml@81f0d5e05da0efd92519f5e202cd217ddae2da7c
+    permissions:
+      contents: write
