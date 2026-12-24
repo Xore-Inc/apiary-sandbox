@@ -106,6 +106,23 @@ jobs:
           docker build -t ci/netgw sandbox/netgw
           sandbox/netgw/image-smoke.sh --inetsim ci/inetsim --netgw ci/netgw
           docker build -t ci/sandbox-tcpdump sandbox/windows/gateway/tcpdump
+          IMAGE=ci/inetsim sandbox/smoke/inetsim.sh
+          IMAGE=ci/sandbox-tcpdump sandbox/smoke/sandbox-tcpdump.sh
+
+  ghosts:
+    name: GHOSTS images start and enrol
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          docker build -f sandbox/ghosts/Dockerfile.api-prep -t ci/ghosts-api sandbox/ghosts
+          docker build -f sandbox/ghosts/Dockerfile.client-prep -t ci/ghosts-client sandbox/ghosts
+          sandbox/smoke/ghosts.sh ci/ghosts-api ci/ghosts-client
 
   images:
     uses: Xore-Inc/apiary-build/.github/workflows/reuse-images.yml@ef5d316e3a6ede428c35fe3ee53617cc5a2bac7c
@@ -117,7 +134,7 @@ jobs:
 
   gate:
     name: CI gate
-    needs: [gates, main-green, python, shell, gateway, images]
+    needs: [gates, main-green, python, shell, gateway, ghosts, images]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -125,5 +142,5 @@ jobs:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "gates, main-green, python, shell, gateway, images: $RESULTS"
+          echo "gates, main-green, python, shell, gateway, ghosts, images: $RESULTS"
           case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac
