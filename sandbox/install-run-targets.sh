@@ -12,7 +12,8 @@
 #   * the Linux runner (run-linux-sample.sh, process-web-requests.sh,
 #     honeypot-sandbox-submit) and the run-level purge
 #     (honeypot-sandbox-purge.py + its service);
-#   * the Windows runner (orchestrate/*.py, process-windows-web-requests.sh);
+#   * the Windows runner (orchestrate/*.py, process-windows-web-requests.sh,
+#     run_pending.sh);
 #   * image-inventory.py, and the CAPE worker (upload root);
 #   * #4859: windows/setup/render-domain.py (the Windows guests' domain renderer);
 #   * #4338: the guest runner and monitor, the Linux export, and the Windows
@@ -39,6 +40,7 @@ pairs=(
   "$here/honeypot-sandbox-purge.py:$libexec/honeypot-sandbox-purge.py"
   "$here/image-inventory.py:$libexec/image-inventory.py"
   "$here/windows/process-windows-web-requests.sh:$libexec/windows/process-windows-web-requests.sh"
+  "$here/windows/run_pending.sh:$libexec/windows/run_pending.sh"
   "$here/windows/orchestrate/winsbx.py:$libexec/windows/orchestrate/winsbx.py"
   "$here/windows/orchestrate/run_sample.py:$libexec/windows/orchestrate/run_sample.py"
   "$here/windows/orchestrate/export_result.py:$libexec/windows/orchestrate/export_result.py"
