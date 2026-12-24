@@ -13,3 +13,6 @@ sandbox/windows/packer/pxe/ipxe.efi.unsigned
 *.iso
 *.pcap
 *.pcapng
+
+# Reports of verify_vm_detection.py stay private.
+docs/sandbox/windows/vm-detection-results/

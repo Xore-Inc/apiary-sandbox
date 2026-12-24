@@ -156,7 +156,7 @@ for a run the worker does not know about.
   `logs/suricata/pcap/`, mounted over WireGuard. It does *not* currently index
   sandbox captures — [#87](https://github.com/Xore/APIARY/issues/87).
 - **EveBox** and **Kibana** read the VPS `eve.json`. See
-  [`vps/suricata/README.md`](vps/suricata/README.md), including the
+  [`vps/suricata/README.md`](https://github.com/Xore-Inc/APIARY/blob/main/docs/vps/suricata/README.md), including the
   `HOME_NET` trap. `eve.json` is rotated hourly
   (`vps/suricata/suricata.yaml`'s `rotate-interval: hour`), with old
   rotated files pruned by `vps/suricata-log-maintenance.sh`
@@ -202,6 +202,6 @@ bounded ~50 GB ring, and `eve.json` rotates hourly with old files pruned by
 - [Zeek documentation](https://docs.zeek.org/en/master/)
 - [Arkime documentation](https://arkime.com/documentation)
 - [INetSim manual](https://www.inetsim.org/documentation.html)
-- [`docs/kvm-snapshot-vs-golden-image.md`](kvm-snapshot-vs-golden-image.md)
+- [Decisions](https://github.com/Xore-Inc/APIARY/blob/main/docs/understand/decisions.md)
 - [`sandbox/README.md`](sandbox/README.md) — the Linux runner, in detail
 - [`sandbox/windows/IMPLEMENTATION_PLAN.md`](sandbox/windows/IMPLEMENTATION_PLAN.md) — the Windows phases

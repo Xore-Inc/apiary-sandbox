@@ -136,7 +136,7 @@ captured payload today.
 ### Signal: reuse `classifyPayload` — no new classifier
 
 `classifyPayload(data []byte) payloadClassification` — now
-[`payload_kind.rs`](../../../arcane/home/honeypot-dashboard/backend-service/src/payload_kind.rs)'s
+[`payload_kind.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/payload_kind.rs)'s
 `classify_payload` — already sniffs magic bytes (`MZ` → `debug/pe`,
 `\x7fELF` → `debug/elf`, script shebangs/headers) and returns a `Platform`
 of `"Windows"`, `"Linux"`, or `"Cross-platform"` for every kind of payload
@@ -159,7 +159,7 @@ existing field.
 ### Determination function (`dashboard/sandbox_submit.go`)
 
 Now `determine_sandbox_target()` in
-[`sandbox_submit.rs`](../../../arcane/home/honeypot-dashboard/backend-service/src/sandbox_submit.rs).
+[`sandbox_submit.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/sandbox_submit.rs).
 It returns `Option<&'static str>` rather than a `(target, dynamic)` pair —
 `None` is the "not dynamic, no VM submission possible" answer, which is the
 Go function's `dynamic == false` return folded into one. It still returns
@@ -281,7 +281,7 @@ point) is entirely independent of the Windows/Linux determination above.
 ## Research: Golden Image vs Snapshots
 
 See full comparison:
-[`docs/kvm-snapshot-vs-golden-image.md`](../../kvm-snapshot-vs-golden-image.md)
+[Decisions](https://github.com/Xore-Inc/APIARY/blob/main/docs/understand/decisions.md)
 
 ### TL;DR for this project
 
@@ -718,7 +718,7 @@ Plus the top-level result summary the dashboard reads:
 >
 > **Step 6 and the Ghidra field landed after this was written** (the "do #76
 > first" note below is done). `POST /api/v1/ghidra/submit` exists as
-> [`ghidra_submit.rs`](../../../arcane/home/honeypot-dashboard/backend-service/src/ghidra_submit.rs),
+> [`ghidra_submit.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/ghidra_submit.rs),
 > and `GHIDRA_REQUEST_DIR` is wired in
 > `arcane/home/honeypot-dashboard/compose.yml` alongside the
 > `/var/lib/honeypot-ghidra/requests/pending` bind-mount. It keeps the shape
@@ -971,7 +971,7 @@ for _, result := range loadSandboxResults() {
 ```
 
 **Shipped**, as `sandbox_alerts()` in the backend-service's
-[`worker.rs`](../../../arcane/home/honeypot-dashboard/backend-service/src/worker.rs)
+[`worker.rs`](https://github.com/Xore-Inc/apiary-backend/blob/main/backend-service/src/worker.rs)
 — a direct port of the two checks above, keyed on the same
 `sandbox:handoff` / `sandbox:worker` / `sandbox:failed` observations. The
 per-result high-risk loop did not carry over: there is no
