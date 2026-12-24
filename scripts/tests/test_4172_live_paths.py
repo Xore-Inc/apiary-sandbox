@@ -29,8 +29,6 @@ SHELL_WORKERS = {
     "sandbox/process-web-requests.sh": "/var/lib/honeypot-sandbox/requests",
     "sandbox/windows/run_pending.sh": "/windows-sandbox-requests",
     "sandbox/windows/process-windows-web-requests.sh": "/var/lib/honeypot-windows-sandbox",
-    "sandbox/ghosts/run_pending.sh": "/var/lib/honeypot-ghosts-sandbox",
-    "sandbox/ghosts/process-ghosts-web-requests.sh": "/var/lib/honeypot-ghosts-sandbox",
 }
 
 
