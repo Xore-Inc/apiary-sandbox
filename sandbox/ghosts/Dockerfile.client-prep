@@ -21,7 +21,7 @@ WORKDIR /app/Ghosts.Client.Universal
 # their packages.lock.json (VENDORED.md, "Package versions"). Don't add overrides here.
 RUN dotnet publish -c Release -o /app/dist
 
-FROM ghcr.io/xore-inc/base-dotnet-aspnet:10.0.16-azurelinux3.0@sha256:fd15703809a3ac4d81bdd16f546e08415878d3310aa8d5bc6aad46011b584b4b
+FROM ghcr.io/xore-inc/base-dotnet-aspnet:10.0.16-azurelinux3.0@sha256:cef08306efcde11a7571e6abf01bf5384d1d3559cfb462b489a665ed3e395cca
 # #4782: .NET 10.0.16 on Azure Linux 3.0 (the derived aspnet image, which carries the same
 # NETCore.App runtime), as Dockerfile.api-prep does (#4573): the Ubuntu runtime digests carried
 # fixable libc, openssl and util-linux findings the base image gate counts. The derived image

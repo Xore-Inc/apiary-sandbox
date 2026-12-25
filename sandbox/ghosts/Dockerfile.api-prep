@@ -107,7 +107,7 @@ COPY vendor/ghosts-src/Ghosts.Api/config /app/dist/config
 CMD ["dotnet", "run"]
 
 # multi-stage target: prod
-FROM ghcr.io/xore-inc/base-dotnet-aspnet:10.0.16-azurelinux3.0@sha256:fd15703809a3ac4d81bdd16f546e08415878d3310aa8d5bc6aad46011b584b4b AS prod
+FROM ghcr.io/xore-inc/base-dotnet-aspnet:10.0.16-azurelinux3.0@sha256:cef08306efcde11a7571e6abf01bf5384d1d3559cfb462b489a665ed3e395cca AS prod
 # #4573: Azure Linux 3.0 rather than Ubuntu resolute. Every Debian/Ubuntu
 # aspnet 10.0.16 digest still carries the glibc CVE-2026-136270 that the base
 # image gate (#3964) counts; this one scans clean. `tdnf upgrade` takes the
