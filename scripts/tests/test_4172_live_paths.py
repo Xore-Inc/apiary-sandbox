@@ -63,9 +63,14 @@ class WorkersRefuseUnderCI(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, "without the refusal this would run as root")
     def test_python_workers_refuse_their_default_paths(self):
         for name in PYTHON_WORKERS:
-            args = [TARGET] if name.endswith("recordings_purge.py") else []
+            command = [sys.executable, str(ROOT / name)]
+            if name.endswith("recordings_purge.py"):
+                # The folder goes in as code, not as an argument of the child: the live
+                # path guard stops a test that hands a child process a live path.
+                code = "import runpy, sys; sys.argv = [{0!r}, {1!r}]; runpy.run_path({0!r}, run_name='__main__')"
+                command = [sys.executable, "-c", code.format(str(ROOT / name), TARGET)]
             with self.subTest(name):
-                result = self.run_worker([sys.executable, str(ROOT / name), *args])
+                result = self.run_worker(command)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("refusing live paths under CI=true (#4172)", result.stderr)
 

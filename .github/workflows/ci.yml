@@ -52,6 +52,11 @@ jobs:
           . "$RUNNER_TEMP/venv/bin/activate"
           uv pip install pytest pyyaml
           echo "$RUNNER_TEMP/venv/bin" >>"$GITHUB_PATH"
+          # APIARY-4172: a Python process that touches a live path of a host that runs the
+          # stack fails the job. The guard is APIARY's own, at a pinned commit.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/live_path_guard.py" \
+            https://raw.githubusercontent.com/Xore-Inc/APIARY/c454d2d2c5bf95ab451a8c4f05e969747bec3f74/scripts/live_path_guard.py
+          python "$RUNNER_TEMP/live_path_guard.py" install
       - name: Sandbox tests
         run: |
           python sandbox/test_guest_clean_strings.py -v
@@ -74,6 +79,9 @@ jobs:
           python analysis/tests/test_archive_diagnostics.py -v
           python analysis/tests/test_cdc_dedup_prototype.py -v
           python -m pytest scripts/tests tests -q
+      - name: No test touched a live path (APIARY-4172)
+        if: ${{ !cancelled() }}
+        run: python "$RUNNER_TEMP/live_path_guard.py" check
 
   shell:
     name: Shell tests
