@@ -1307,6 +1307,68 @@ def sources_of(state: dict) -> dict:
     }
 
 
+# APIARY#4399: the kinds counted per process instance, and what they count as.
+PER_PROCESS = {"file": "files", "reg": "registry", "gnet": "network", "gdns": "network"}
+
+
+def per_process_note(sources: dict) -> str:
+    """What this run does not record per process, so that no count never reads as none."""
+    missing = [
+        name
+        for name, key in (
+            ("files", "files"),
+            ("registry", "registry"),
+            ("network", "guest_network"),
+        )
+        if not (sources.get(key) or {}).get("live")
+    ]
+    return "Not recorded per process: " + ", ".join([*missing, "modules"]) + "."
+
+
+class ProcessCounts:
+    """APIARY#4399: what each process instance did, counted as the events pass. A
+    process event gets `inst`, the instance's key (a reused pid is another one); a
+    counted event gets the `inst` that did it ("" when none can be named) and
+    `inst_n`, how many of its kind that instance has so far."""
+
+    def __init__(self):
+        self.guids: set = set()
+        self.by_pid: dict = {}  # (boot, pid) -> key of the instance holding it
+        self.ended: set = set()  # (boot, pid) whose instance has exited
+        self.totals: dict = {}  # (key, counted as) -> count
+
+    def note(self, ev: dict) -> dict:
+        kind = ev.get("k")
+        if kind not in ("proc", "proc_exit") and kind not in PER_PROCESS:
+            return ev
+        data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        guid = str(ev.get("guid") or data.get("ProcessGuid") or "").strip("{} ").lower()
+        if guid == "00000000-0000-0000-0000-000000000000":
+            guid = ""
+        pid = ev.get("pid")
+        at = (ev.get("boot") or 1, pid) if isinstance(pid, int) and pid > 0 else None
+        if kind == "proc":
+            running = self.by_pid.get(at) if at not in self.ended else None
+            key = guid or running or (f"{at[0]}:{at[1]}:{ev.get('t')}" if at else "")
+            if guid:
+                self.guids.add(guid)
+            if at:
+                self.by_pid[at] = key
+                self.ended.discard(at)
+        elif guid:
+            # An instance whose start the run does not have is no other one of its pid.
+            key = guid if guid in self.guids else ""
+        else:
+            key = self.by_pid.get(at, "")
+        ev["inst"] = key
+        if kind == "proc_exit" and at:
+            self.ended.add(at)
+        if kind in PER_PROCESS:
+            counted = (key, PER_PROCESS[kind])
+            ev["inst_n"] = self.totals[counted] = self.totals.get(counted, 0) + 1
+        return ev
+
+
 class Feed:
     """All live sources of one run, polled in turn. `emit(event)` writes one
     event and may block (that is the backpressure)."""
@@ -1340,6 +1402,7 @@ class Feed:
         # read back when the run is recorded for replay.
         self.stats_log = LineFollower(Path(feeds["stats_log"])) if feeds.get("stats_log") else None
         self.control_reader = control_reader
+        self.counts = ProcessCounts()
         self.last_control = None
         self.last_stats = 0.0
         self.last_flush = 0.0
@@ -1350,6 +1413,7 @@ class Feed:
 
     def hello(self) -> dict:
         control = self.state.get("control") or {}
+        sources = sources_of(self.state)
         return {
             "k": "hello",
             "run": self.state.get("run_id"),
@@ -1360,7 +1424,8 @@ class Feed:
             "interactive": bool(self.state.get("interactive")),
             "control_mode": control.get("control_mode", ""),
             "guest_net": (self.state.get("feeds") or {}).get("guest_net", ""),
-            "sources": sources_of(self.state),
+            "sources": sources,
+            "per_process_note": per_process_note(sources),
         }
 
     def poll(self, now: float) -> list[dict]:
@@ -1434,7 +1499,7 @@ class Feed:
                     }
                 )
         self.count += len(out)
-        return out
+        return [self.counts.note(ev) for ev in out]
 
     def close(self):
         if self.pcap:
@@ -1561,6 +1626,10 @@ def record_feed(
     )
     events += sysmon
     events.sort(key=_event_time)
+    # Counted again over the merged run: what was added after it counts in its place.
+    counts = ProcessCounts()
+    for ev in events:
+        counts.note(ev)
     hello = feed.hello()
     hello["recorded"] = True
     # #4370: with the live channel, `extra` holds only what it missed (source "sysmon").
@@ -1594,8 +1663,15 @@ def record_feed(
             "reason": "",
             "note": f"{source}, read when the run ended.",
         }
+    if any(e["k"] in ("gnet", "gdns") for e in sysmon) and not live_guest:
+        hello["sources"]["guest_network"] = {
+            "live": True,
+            "reason": "",
+            "note": f"From {extra_from}, read when the run ended.",
+        }
     if any(e["k"] == "action" for e in sysmon):
         hello["sources"]["actions"] = {"live": True, "reason": "", "note": ""}
+    hello["per_process_note"] = per_process_note(hello["sources"])
     first = next((_event_time(e) for e in events if _event_time(e) > 0), 0.0)
     last = max((_event_time(e) for e in events), default=0.0)
     hello["first_event"], hello["last_event"] = round(first, 3), round(last, 3)

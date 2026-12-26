@@ -290,6 +290,14 @@ the export (an injected frame shows up here), arrival latency (p50/p95/max),
 events per boot, the parser's drops. The recorded replay takes the live events
 and adds only what the channel missed (source `sysmon`).
 
+The feed, live and recorded, counts files, registry changes and network events
+(connections and DNS queries) per process instance: a process event carries
+`inst` (its Sysmon GUID, or its boot, pid and start where there is none), and
+each counted event the `inst` that did it and `inst_n`, that instance's count
+so far. An event no process can be named for has `inst` "". The hello's
+`per_process_note` names what a run does not record per process (modules are
+never recorded: Sysmon's image loads are off).
+
 **Full-capture Sysmon (#4370, decided 2026-12-05).** The golden images keep
 the SwiftOnSecurity configuration they were built with (pinned in
 `packer/scripts/04-tools.ps1`); it skips most network connections (Edge,
