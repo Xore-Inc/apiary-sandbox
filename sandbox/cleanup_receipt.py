@@ -40,10 +40,10 @@ def write(export: Path, job: str, run_id: str, attempt: int, checks: dict[str, b
     path = Path(export) / f"{job}{SUFFIX}"
     fresh = path.with_name(path.name + ".new")
     fresh.unlink(missing_ok=True)
-    with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640), "w") as out:
+    with os.fdopen(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
         json.dump(receipt, out)
-    # The backend reads the export directory through its ACL; setfacl after the
-    # mode, which resets the mask. Missing where the tests run.
+    # Readers come in through the ACL only, the backend among them. setfacl widens
+    # the mask itself. Missing where the tests run.
     try:
         subprocess.run(
             ["setfacl", "-m", f"g::r,u:{BACKEND_UID}:r", str(fresh)],
