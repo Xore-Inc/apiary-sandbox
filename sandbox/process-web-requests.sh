@@ -52,7 +52,7 @@ while true; do
       # #4220: the run id (the live view's token names it) and the recording's
       # expiry ride along inside the options; run-linux-sample.sh checks both.
       # #4223: the tools collection rides along the same way.
-      jq -c '.options + {run_id: (.run_id // ""), recording_expires_at: (.recording_expires_at // ""), tools: (.tools // [])}' "$request" >"$options_file"
+      jq -c '.options + {run_id: (.run_id // ""), recording_expires_at: (.recording_expires_at // ""), tools: (.tools // []), attempt: (.attempt // 0)}' "$request" >"$options_file"
     fi
     # #4221/#4182: a URL run (the desktop's browser opens it). Its "sample" is
     # the normalized URL itself (the backend's key is its SHA-256), queued here

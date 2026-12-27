@@ -39,6 +39,8 @@ target=/usr/local/libexec/honeypot-sandbox/windows
 python3 -m pip install --break-system-packages pywinrm paramiko python-evtx || echo "warning: legacy WinRM python packages not installed" >&2
 
 install -d -m 0755 -o root -g root "$target" "$target/orchestrate" "$target/packer" "$target/vnc-bridge" "$target/analysis" "$target/setup"
+# APIARY#4697: shared by all runners, one directory up.
+install -m 0755 -o root -g root "$script_dir/../cleanup_receipt.py" "$(dirname "$target")/cleanup_receipt.py"
 
 # #4048: run_sample.py refuses to boot a guest unless bridge-isolation.sh
 # verify windows passes. The script, its table and the isolation unit come

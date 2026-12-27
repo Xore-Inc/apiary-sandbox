@@ -1039,6 +1039,8 @@ def main():
         # level as the Windows export has it, so the backend binds the result
         # to that run only.
         "run_id": str((run_options or {}).get("run_id") or "")[:128],
+        # APIARY#4697: and which attempt of it, 0 when the request did not say.
+        "attempt": attempt if isinstance(attempt := (run_options or {}).get("attempt"), int) else 0,
         "started_at": started_at,
         "completed_at": completed_at,
         "duration_seconds": duration_seconds,

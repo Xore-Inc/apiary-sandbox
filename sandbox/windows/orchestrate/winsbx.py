@@ -401,18 +401,22 @@ RUN_ID_RE = re.compile(r"^run_[0-9a-f]{8,64}$")
 
 def parse_marker_meta(text: str) -> dict:
     """#4220: the run-level fields of the request marker, beside its options:
-    the Workbench run id (the live view's token names it) and the date the run's
-    recording expires (the run's auto-delete, else 30 days)."""
+    the Workbench run id (the live view's token names it), the date the run's
+    recording expires (the run's auto-delete, else 30 days) and which attempt of
+    the run this is (APIARY#4697; 0 when the marker does not say)."""
+    nothing = {"run_id": "", "recording_expires_at": "", "attempt": 0}
     try:
         body = json.loads((text or "").strip() or "{}")
     except ValueError:
-        return {"run_id": "", "recording_expires_at": ""}
+        return nothing
     if not isinstance(body, dict):
-        return {"run_id": "", "recording_expires_at": ""}
+        return nothing
+    attempt = body.get("attempt")
     run_id = str(body.get("run_id") or "")
     expires = str(body.get("recording_expires_at") or "")
     return {
         "run_id": run_id if RUN_ID_RE.match(run_id) else "",
+        "attempt": attempt if type(attempt) is int and 0 < attempt < 1000 else 0,
         "recording_expires_at": expires
         if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)", expires)
         else "",
