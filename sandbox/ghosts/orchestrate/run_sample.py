@@ -164,10 +164,12 @@ def revert_to_golden():
 
 
 def hold_disk():
+    """Runs just before the reset, so nothing here may stop that."""
     try:
         return importlib.import_module("cleanup_receipt").hold_disk(VM_DISK)
-    except ImportError:
-        return None
+    except Exception:
+        log.error("cannot look at the used disk", exc_info=True)
+        return False
 
 
 def write_cleanup_receipt(results_dir: Path, job: str, used_disk) -> None:

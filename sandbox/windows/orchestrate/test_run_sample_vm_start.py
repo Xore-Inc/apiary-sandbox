@@ -131,6 +131,7 @@ class FailedStartResultTest(unittest.TestCase):
                 stack.enter_context(patch.object(MODULE, "LEGACY_WINRM_MODE", False))
                 stack.enter_context(patch.object(MODULE, "ARTIFACT_DIR", results))
                 stack.enter_context(patch.object(MODULE, "WORK_DIR", root / "runs"))
+                stack.enter_context(patch.object(MODULE, "VM_DISK", root / "vm.qcow2"))
                 stack.enter_context(patch.object(MODULE, "select_image"))
                 stack.enter_context(patch.object(MODULE, "reset_overlay"))
                 stack.enter_context(patch.object(MODULE, "detonate_inguest", side_effect=failure))

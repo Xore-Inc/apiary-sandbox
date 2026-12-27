@@ -18,7 +18,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Literal
 
 SUFFIX = ".cleanup"
 JOB = re.compile(r"[a-z]+(-[A-Za-z0-9]+)+")
@@ -59,15 +59,19 @@ def write(export: Path, job: str, run_id: str, attempt: int, checks: dict[str, b
 def hold_disk(disk: Path) -> BinaryIO | None:
     """The disk the guest ran on, held open until disk_is_fresh. A deleted file
     that is still open keeps its number, so a new disk can never look like it,
-    and a guest that goes on writing does not make the old one look new."""
+    and a guest that goes on writing does not make the old one look new. None when
+    there is no disk."""
     try:
         return Path(disk).open("rb")
-    except OSError:
+    except FileNotFoundError:
         return None
 
 
-def disk_is_fresh(disk: Path, golden: Path, used: BinaryIO | None) -> bool:
-    """A new overlay on the golden image, not the file the guest ran on."""
+def disk_is_fresh(disk: Path, golden: Path, used: BinaryIO | None | Literal[False]) -> bool:
+    """A new overlay on the golden image, not the file the guest ran on. False for
+    `used` means nobody could look at that one, so nothing is confirmed."""
+    if used is False:
+        return False
     try:
         if used is not None:
             with used:

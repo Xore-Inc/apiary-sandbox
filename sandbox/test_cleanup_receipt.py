@@ -134,6 +134,14 @@ class WindowsTest(Bench):
             (self.root / "vm.qcow2.backing").write_text(str(self.golden))
             self.assertFalse(self.reset_and_check()["disk_reset"])
 
+    def test_a_disk_nobody_could_look_at_is_reset_and_not_confirmed(self):
+        for module in (windows, ghosts):
+            with patch.object(receipts, "hold_disk", side_effect=PermissionError):
+                self.assertIs(module.hold_disk(), False)
+        with patch.object(windows, "hold_disk", lambda: False):
+            self.assertFalse(self.reset_and_check()["disk_reset"])
+        self.assertNotEqual(self.disk.read_text(), "the guest ran on this")
+
     def test_a_disk_on_another_image_is_not_a_reset(self):
         def onto_another_image():
             self.disk.unlink()

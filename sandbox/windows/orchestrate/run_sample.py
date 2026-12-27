@@ -1796,10 +1796,12 @@ def write_cleanup_receipt(job: str, options: dict, used_disk) -> None:
 
 
 def hold_disk():
+    """Runs just before the reset, so nothing here may stop that."""
     try:
         return importlib.import_module("cleanup_receipt").hold_disk(VM_DISK)
-    except ImportError:
-        return None
+    except Exception:
+        log.error("cannot look at the used disk", exc_info=True)
+        return False
 
 
 def reset_overlay():
@@ -2752,7 +2754,7 @@ def detonate(
         # The guest ran untrusted code: always throw the overlay away. The
         # domain stays off (#4227: no idle boot between runs).
         log.info("Resetting VM to golden image (cleanup)...")
-        used_disk = hold_disk()
+        used_disk = None if probe else hold_disk()
         try:
             if LEGACY_WINRM_MODE:
                 revert_to_golden(start=False)
