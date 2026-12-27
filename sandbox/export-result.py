@@ -957,6 +957,11 @@ def main():
         failure_reason = f"Analysis exceeded the {timeout_reason}."
     elif not guest_started:
         failure_reason = "The guest analysis service did not produce a result."
+    # #4673: the guest refused the requested folder, so nothing was started.
+    refused = text(result / "layout-error.txt", 300).strip()
+    if refused:
+        run_status = "failed"
+        failure_reason = f"The guest refused the requested location: {refused}"
 
     techniques = []
     technique_ids = set()

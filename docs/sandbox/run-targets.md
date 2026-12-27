@@ -58,6 +58,31 @@ the host readiness probe (`scripts/analyzer-readiness-probe.py`).
 - Every network mode, gate and the kill switch apply unchanged. A URL run is a
   Windows sandbox run.
 
+## Subfolder and working directory of a file run (APIARY#4673)
+
+A file run on the Linux or Windows sandbox can name `start_subfolder`, a folder
+below the chosen start location, and `working_directory`, the folder the sample
+is started in (blank: the folder it lies in). Both stay inside the signed-in
+user's folders of the disposable guest: the start location of a subfolder, and
+the working directory, is one of home, desktop, downloads, appdata or temp.
+
+- The subfolder is relative, at most four parts and 100 characters, of letters,
+  digits, spaces and `- _ . ( )`. Climbing, absolute, drive and network paths,
+  `~`, device names (`CON`, `NUL`, `COM1`, with or without an ending) and names
+  ending in a dot or space are refused, not cleaned (`sandbox/run_layout.py`;
+  `run_layout_vectors.json` holds the examples).
+- The guest makes the folders one at a time and follows no link or junction
+  (`guest-runner.sh`, `guest-orchestrator.ps1`). If the place cannot be had, or a
+  file of the sample's name is already there, nothing is started and the run
+  fails with the reason.
+- The run records what was asked for (`run_options.requested`) and where the
+  sample really lay and started (`run_options.applied`: `sample_path`,
+  `working_dir`). What the run did not show is `unknown`.
+- URL runs, CAPE, the Android guest and the image's own Windows orchestrator
+  refuse both.
+- Install the sandbox scripts before a backend that offers the two options: an
+  older host does not know them and would run the sample in its usual place.
+
 ## Uploading a sample or email (#4222)
 
 - `POST /api/v1/payloads/upload?filename=` takes the file itself as the body. Only a

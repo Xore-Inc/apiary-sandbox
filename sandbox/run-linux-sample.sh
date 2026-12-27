@@ -243,6 +243,16 @@ if [[ -n $run_options_file ]]; then
       echo "unknown target kind $target_kind" >&2; exit 1
       ;;
   esac
+  # #4673: a folder below the start location and a working directory, checked
+  # by run_layout.py; guest-runner.sh walks them in the guest.
+  start_subfolder=$(jq -r '.options.start_subfolder // ""' "$run_options_file")
+  working_directory=$(jq -r '.options.working_directory // ""' "$run_options_file")
+  if [[ -n $start_subfolder || -n $working_directory ]]; then
+    [[ $target_kind == file && $guest_kind != android ]] || {
+      echo "a subfolder and a working directory apply to file runs on a Linux guest only" >&2; exit 1
+    }
+    start_subfolder=$(python3 -I "$script_dir/run_layout.py" linux "$start_location" "$start_subfolder" "$working_directory") || exit 1
+  fi
   # #4182: the Debian ARM guest is a headless server: no display for live video.
   if [[ $guest_kind == arm64 ]] && [[ $live_video == true ]]; then
     echo "live video needs a display; the Debian ARM guest is a headless server" >&2
@@ -268,10 +278,13 @@ if [[ -n $run_options_file ]]; then
   }
   # The guest sees the capture name only when the source is not hidden.
   guest_run_config=$(jq -c --arg hide "$hide_source" --arg control_mode "$control_mode" --argjson live_window "$live_window" \
-    --arg target_kind "${target_kind:-file}" --arg target_url "${target_url:-}" --arg browser "${browser:-}" '{
+    --arg target_kind "${target_kind:-file}" --arg target_url "${target_url:-}" --arg browser "${browser:-}" \
+    --arg subfolder "${start_subfolder:-}" --arg working_directory "${working_directory:-}" '{
       version: 1,
       duration_seconds: (.options.duration_seconds // 120),
       start_location: (.options.start_location // "home"),
+      start_subfolder: $subfolder,
+      working_directory: $working_directory,
       change_extension: (.options.change_extension // false),
       hide_source: ($hide == "true"),
       elevate: (.options.elevate // false),
