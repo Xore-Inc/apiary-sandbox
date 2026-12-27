@@ -88,7 +88,12 @@ class FailureExtraTest(unittest.TestCase):
         extra = MODULE.failure_extra({"run_id": "run_d296fcb1", "target": {"kind": "file"}})
         self.assertEqual(
             extra,
-            {"route": "windows-sandbox", "run_id": "run_d296fcb1", "target": {"kind": "file"}},
+            {
+                "route": "windows-sandbox",
+                "run_id": "run_d296fcb1",
+                "attempt": 0,
+                "target": {"kind": "file"},
+            },
         )
 
     def test_a_browser_check_url_run_keeps_its_route_and_target(self):

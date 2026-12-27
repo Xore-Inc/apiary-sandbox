@@ -1772,7 +1772,7 @@ def select_image(image: str):
     REGISTRY_BASELINE_DIR = GOLDEN_IMAGE.with_suffix(GOLDEN_IMAGE.suffix + ".registry-baseline")
 
 
-def write_cleanup_receipt(job: str, options: dict, disk_before) -> None:
+def write_cleanup_receipt(job: str, options: dict, used_disk) -> None:
     """APIARY#4697: whether the reset worked, by what it left behind. The result
     was written before the reset, so it cannot say."""
     try:
@@ -1785,7 +1785,7 @@ def write_cleanup_receipt(job: str, options: dict, disk_before) -> None:
         ).stdout.strip()
         checks = {
             "guest_off": state == "shut off",
-            "disk_reset": receipts.disk_is_fresh(VM_DISK, GOLDEN_IMAGE, disk_before),
+            "disk_reset": receipts.disk_is_fresh(VM_DISK, GOLDEN_IMAGE, used_disk),
         }
         receipts.write(
             ARTIFACT_DIR, job, options.get("run_id", ""), options.get("attempt", 0), checks
@@ -1795,9 +1795,9 @@ def write_cleanup_receipt(job: str, options: dict, disk_before) -> None:
         log.error("no clean-up receipt written", exc_info=True)
 
 
-def disk_identity():
+def hold_disk():
     try:
-        return importlib.import_module("cleanup_receipt").disk_identity(VM_DISK)
+        return importlib.import_module("cleanup_receipt").hold_disk(VM_DISK)
     except ImportError:
         return None
 
@@ -2752,7 +2752,7 @@ def detonate(
         # The guest ran untrusted code: always throw the overlay away. The
         # domain stays off (#4227: no idle boot between runs).
         log.info("Resetting VM to golden image (cleanup)...")
-        used_disk = disk_identity()
+        used_disk = hold_disk()
         try:
             if LEGACY_WINRM_MODE:
                 revert_to_golden(start=False)

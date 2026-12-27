@@ -112,7 +112,7 @@ class WindowsTest(Bench):
         self.enterContext(patch.object(windows, "ARTIFACT_DIR", self.export))
 
     def reset_and_check(self) -> dict:
-        used = windows.disk_identity()
+        used = windows.hold_disk()
         try:
             windows.reset_overlay()
         except subprocess.CalledProcessError:
@@ -129,13 +129,28 @@ class WindowsTest(Bench):
         self.assertEqual(self.reset_and_check(), {"guest_off": False, "disk_reset": False})
 
     def test_the_used_disk_is_not_a_fresh_one(self):
-        with patch.object(windows, "reset_overlay", lambda: None):
+        # The guest still runs, and goes on writing to its disk.
+        with patch.object(windows, "reset_overlay", lambda: self.disk.write_text("more")):
             (self.root / "vm.qcow2.backing").write_text(str(self.golden))
             self.assertFalse(self.reset_and_check()["disk_reset"])
 
+    def test_a_disk_on_another_image_is_not_a_reset(self):
+        def onto_another_image():
+            self.disk.unlink()
+            self.disk.touch()
+            (self.root / "vm.qcow2.backing").write_text(str(self.root / "other.qcow2"))
+
+        with patch.object(windows, "reset_overlay", onto_another_image):
+            self.assertFalse(self.reset_and_check()["disk_reset"])
+
+    def test_a_ghosts_guest_that_did_not_come_back(self):
+        ghosts.write_cleanup_receipt(self.export, "windows-ghosts-1-a", ghosts.hold_disk())
+        got = self.receipt("windows-ghosts-1-a")
+        self.assertEqual(got["checks"], {"disk_reset": False, "guest_restarted": False})
+
     def test_ghosts_starts_its_guest_again(self):
         self.state.write_text("running\n")
-        used = ghosts.disk_identity()
+        used = ghosts.hold_disk()
         ghosts.revert_to_golden()
         ghosts.write_cleanup_receipt(self.export, "windows-ghosts-1-a", used)
         got = self.receipt("windows-ghosts-1-a")

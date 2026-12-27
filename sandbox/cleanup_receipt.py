@@ -18,6 +18,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 SUFFIX = ".cleanup"
 JOB = re.compile(r"[a-z]+(-[A-Za-z0-9]+)+")
@@ -55,21 +56,23 @@ def write(export: Path, job: str, run_id: str, attempt: int, checks: dict[str, b
     return path
 
 
-def disk_identity(disk: Path) -> tuple[int, int] | None:
-    """Which file the guest's disk is now; None when there is none."""
+def hold_disk(disk: Path) -> BinaryIO | None:
+    """The disk the guest ran on, held open until disk_is_fresh. A deleted file
+    that is still open keeps its number, so a new disk can never look like it,
+    and a guest that goes on writing does not make the old one look new."""
     try:
-        stat = Path(disk).stat()
+        return Path(disk).open("rb")
     except OSError:
         return None
-    return stat.st_ino, stat.st_ctime_ns
 
 
-def disk_is_fresh(disk: Path, golden: Path, before: tuple[int, int] | None) -> bool:
-    """A new, empty overlay on the golden image, not the file the guest ran on."""
-    now = disk_identity(disk)
-    if now is None or now == before:
-        return False
+def disk_is_fresh(disk: Path, golden: Path, used: BinaryIO | None) -> bool:
+    """A new overlay on the golden image, not the file the guest ran on."""
     try:
+        if used is not None:
+            with used:
+                if os.path.samestat(os.fstat(used.fileno()), Path(disk).stat()):
+                    return False
         info = json.loads(
             subprocess.run(
                 ["qemu-img", "info", "-U", "--output=json", str(disk)],
