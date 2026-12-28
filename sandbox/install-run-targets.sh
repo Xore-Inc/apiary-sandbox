@@ -59,6 +59,7 @@ pairs=(
   # #4338: the guest side of the live workspace and the Linux export of its action log.
   # #4673: the subfolder check, used by run-linux-sample.sh and winsbx.py.
   "$here/run_layout.py:$libexec/run_layout.py"
+  "$here/guest_files.py:$libexec/guest_files.py"
   "$here/guest-runner.sh:$libexec/guest-runner.sh"
   "$here/guest-monitor.py:$libexec/guest-monitor.py"
   "$here/guest-interact.py:$libexec/guest-interact.py"

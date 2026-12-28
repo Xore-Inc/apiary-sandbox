@@ -65,7 +65,7 @@ jobs:
           for t in sandbox/test_egress_summary.py sandbox/test_export_process_tree.py \
             sandbox/test_export_result_iocs.py sandbox/test_forensic_egress_allowlist.py \
             sandbox/test_honeypot_sandbox_purge.py sandbox/test_run_layout.py \
-            sandbox/test_cleanup_receipt.py; do
+            sandbox/test_cleanup_receipt.py sandbox/test_guest_files.py; do
             python "$t" -v
           done
           python -m pytest sandbox/test_guest_interact.py -q

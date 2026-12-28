@@ -923,7 +923,7 @@ def collect_netgw(sha: str, plan: RunPlan, run_dir: Path, task_id: int) -> dict:
     if flows_file.exists():
         flows: list = []
         total = 0
-        for line in flows_file.read_bytes()[:8_000_000].decode("utf-8", "replace").splitlines():
+        for line in head(flows_file, 8_000_000).decode("utf-8", "replace").splitlines():
             try:
                 flow = json.loads(line)
             except ValueError:
@@ -1050,12 +1050,18 @@ def ids_follow_finish(task_id: int, job: str) -> dict | None:
     return record
 
 
+def head(path: Path, limit: int) -> bytes:
+    """The first bytes of a file; the rest is not read."""
+    with path.open("rb") as handle:
+        return handle.read(limit)
+
+
 def read_actions(path: Path, limit: int = 500) -> list:
     """#4370: the task's action log (live_control.py): who drove, take/hand-back,
     idle fallback, refusals; only known fields kept."""
     out: list = []
     try:
-        data = path.read_bytes()[: 4 * 1024 * 1024]
+        data = head(path, 4 * 1024 * 1024)
     except OSError:
         return out
     for line in data.decode("utf-8", "replace").splitlines():

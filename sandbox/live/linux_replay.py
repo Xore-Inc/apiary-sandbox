@@ -68,9 +68,10 @@ def epoch(text) -> float:
 
 def read_json(path: Path, limit: int = 64 * 1024 * 1024) -> dict:
     try:
-        if path.is_symlink():
+        if path.is_symlink() or not path.is_file():
             return {}
-        data = json.loads(path.read_bytes()[:limit])
+        with path.open("rb") as handle:
+            data = json.loads(handle.read(limit))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -83,7 +84,7 @@ def read_text(path: Path, limit: int = 256) -> str:
 
 def read_lines(path: Path, limit: int = 8 * 1024 * 1024) -> list[str]:
     try:
-        if path.is_symlink():
+        if path.is_symlink() or not path.is_file():
             return []
         with path.open("rb") as handle:
             return handle.read(limit).decode("utf-8", "replace").splitlines()

@@ -49,6 +49,7 @@ MAX_CELL = 300
 # bites, the section says so and names the file holding the rest — a silent
 # truncation would read as "that is all that happened".
 MAX_ROWS = 200
+MAX_REGSHOT = 16 * 1024 * 1024
 
 
 def esc(value, limit: int = MAX_CELL) -> str:
@@ -302,7 +303,8 @@ def registry_section(run_dir: Path) -> str:
     if not diff.exists():
         return section("Registry delta", empty("no regshot diff was produced"))
     try:
-        text = diff.read_text(encoding="utf-8", errors="replace")
+        with diff.open("rb") as handle:
+            text = handle.read(MAX_REGSHOT).decode("utf-8", "replace")
     except OSError as exc:
         return section("Registry delta", empty(f"could not read regshot_diff.txt: {exc}"))
     lines = text.splitlines()

@@ -69,8 +69,9 @@ install -m 0755 -o root -g root "$script_dir/golden-image-status.sh" "$target/go
 for file in "$script_dir"/orchestrate/*.py; do
   install -m 0755 -o root -g root "$file" "$target/orchestrate/$(basename "$file")"
 done
-# #4673: the subfolder check winsbx.py imports from two folders up.
+# What winsbx.py and export_result.py import from two folders up.
 install -m 0755 -o root -g root "$script_dir/../run_layout.py" "$target/../run_layout.py"
+install -m 0755 -o root -g root "$script_dir/../guest_files.py" "$target/../guest_files.py"
 # #4338: the version 3 guest orchestrator run_sample.py stages into a run's
 # overlay (live video or an automation profile).
 install -m 0644 -o root -g root "$script_dir/orchestrate/guest-orchestrator.ps1" "$target/orchestrate/guest-orchestrator.ps1"

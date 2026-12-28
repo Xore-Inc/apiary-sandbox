@@ -32,9 +32,14 @@ Known gaps, deliberately not solved here (see #53's PR/issue thread):
 """
 
 import json
+import sys
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+
+# guest_files.py sits two folders up, in the repo and as installed.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+import guest_files  # noqa: E402
 
 MAX_TEXT = 32768
 # #2775: failure_reason carries str(e) for a failed legacy-WinRM run. One
@@ -70,27 +75,26 @@ BUNDLE_FILES = (
 
 def write_diagnostics_bundle(out_dir: Path, output: Path):
     total = 0
+    shortened = {}
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in BUNDLE_FILES:
-            path = out_dir / name
-            try:
-                if path.is_symlink() or not path.is_file():
-                    continue
-                data = path.read_bytes()[:MAX_BUNDLE_FILE]
-            except OSError:
+            found = guest_files.read(out_dir / name, MAX_BUNDLE_FILE)
+            if found is None:
                 continue
+            data, more = found
             if total + len(data) > MAX_BUNDLE_TOTAL:
                 break
             archive.writestr(name, data)
             total += len(data)
+            if more:
+                shortened[name] = len(data)
+        if shortened:
+            archive.writestr("shortened.json", json.dumps({"kept_bytes": shortened}))
     output.chmod(0o640)
 
 
 def text(path: Path, limit=MAX_TEXT, encoding="utf-8"):
-    try:
-        return path.read_bytes()[:limit].decode(encoding, "replace")
-    except OSError:
-        return ""
+    return guest_files.head(path, limit).decode(encoding, "replace")
 
 
 def lines(path: Path, limit=MAX_LINES, encoding="utf-8"):
@@ -404,7 +408,7 @@ def merge_cut(result: dict, out_dir: Path) -> dict:
     the detector's output)."""
     cut = []
     try:
-        cut = json.loads((out_dir / "evidence-cut.json").read_text()[:65536])
+        cut = json.loads(text(out_dir / "evidence-cut.json", 65536))
     except (OSError, ValueError):
         pass
     ids = result.get("ids")
@@ -420,7 +424,7 @@ def merge_ids(result: dict, out_dir: Path) -> dict:
     engine, the ruleset release that produced the alerts, how it ran, and every
     alert as Suricata wrote it. Absent when the run had no IDS pass."""
     try:
-        ids = json.loads((out_dir / "ids" / "summary.json").read_text()[: 16 * 1024 * 1024])
+        ids = json.loads(text(out_dir / "ids" / "summary.json", 16 * 1024 * 1024))
     except (OSError, ValueError):
         return result
     if isinstance(ids, dict):
@@ -470,7 +474,7 @@ EXTRA_KEYS = (
 
 def merge_extra(result: dict, out_dir: Path) -> dict:
     try:
-        extra = json.loads((out_dir / "extra.json").read_text()[: 16 * 1024 * 1024])
+        extra = json.loads(text(out_dir / "extra.json", 16 * 1024 * 1024))
     except (OSError, ValueError):
         return result
     if not isinstance(extra, dict):

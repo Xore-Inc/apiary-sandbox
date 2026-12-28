@@ -124,11 +124,16 @@ def header(headers, name: str) -> str:
     return ""
 
 
+def head(path: Path, limit: int) -> bytes:
+    with path.open("rb") as handle:
+        return handle.read(limit)
+
+
 def load_json(path: Path | None, limit: int = 200_000_000):
     if not path or not path.is_file() or path.is_symlink():
         return None
     try:
-        return json.loads(path.read_bytes()[:limit].decode("utf-8", "replace"))
+        return json.loads(head(path, limit).decode("utf-8", "replace"))
     except ValueError:
         return None
 
@@ -164,7 +169,7 @@ def dom_snapshots(browser_dir: Path | None) -> list[dict]:
         if path.is_symlink() or not path.is_file():
             continue
         try:
-            answer = json.loads(path.read_bytes()[: MAX_SNAPSHOT * 2].decode("utf-8", "replace"))
+            answer = json.loads(head(path, MAX_SNAPSHOT * 2).decode("utf-8", "replace"))
             value = answer["result"]["result"]["value"]
             snap = json.loads(value) if isinstance(value, str) else value
         except (ValueError, KeyError, TypeError):

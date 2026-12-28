@@ -496,6 +496,11 @@ evidence_cut() {
   if [[ -f $result/ids/summary.json ]]; then
     while IFS= read -r f; do cut+=("ids/$f: byte limit"); done < <(jq -r '.output_cut[]?' "$result/ids/summary.json" 2>/dev/null)
   fi
+  if [[ -f $result/guest-files.json ]]; then
+    while IFS= read -r f; do cut+=("$f"); done < <(jq -r '(.shortened[] | "\(.): byte limit"),
+      (.left_out | to_entries[] | "guest results: \(.value) left out (\(.key))"),
+      (select(.ended != "") | "guest results: ended early (\(.ended))")' "$result/guest-files.json" 2>/dev/null)
+  fi
   ((${#cut[@]})) || {
     echo '[]'; return 0
   }
@@ -1022,9 +1027,9 @@ if command -v docker >/dev/null 2>&1 && [[ -s $result/network.pcap ]]; then
 fi
 
 if [[ $guest_kind != android ]]; then
-  virt-copy-out -a "$overlay" /var/lib/honeypot-result "$result"
-  mv "$result/honeypot-result"/* "$result"/ 2>/dev/null || true
-  rmdir "$result/honeypot-result" 2>/dev/null || true
+  # The guest's root decides what lies in that folder: only known plain files come
+  # over, each up to a limit, never over a file of the host (guest_files.py).
+  python3 -I "$script_dir/guest_files.py" take --disk "$overlay" --result "$result"
 fi
 printf '%s  %s\n' "$hash" "$(basename "$sample")" >"$result/submitted.sha256"
 # #4568: the sources the run's replay is recorded from (sandbox/live/linux_replay.py,
@@ -1042,10 +1047,16 @@ jq -n --arg run_id "$run_id" --arg job "$job" --argjson interactive "$live_inter
   --argjson feeds "$replay_feeds" \
   '{version: 1, route: "linux-sandbox", run_id: $run_id, job: $job, interactive: ($interactive == 1), control: {control_mode: $control_mode}, feeds: $feeds}' \
   >"$result/replay-state.json" || true
+exit_status=
+if [[ -f $result/host-timeout.txt ]]; then
+  exit_status=host-timeout
+elif [[ -f $result/exit-status.txt && ! -L $result/exit-status.txt ]]; then
+  exit_status=$(head -c 64 "$result/exit-status.txt" | tr -cd '[:print:]')
+fi
 jq -n \
   --arg job "$job" --arg sha256 "$hash" --arg sample "$(basename "$sample")" \
   --arg completed_at "$(date -u +%FT%TZ)" \
-  --arg exit_status "$(if [[ -f $result/host-timeout.txt ]]; then printf host-timeout; else cat "$result/exit-status.txt" 2>/dev/null || printf guest-no-result; fi)" \
+  --arg exit_status "${exit_status:-guest-no-result}" \
   --arg network "$network_mode" --arg fake_internet "$fake_internet" --arg run_net "$run_net" --arg guest_kind "$guest_kind" \
   --slurpfile egress "$result/egress-summary.json" \
   --argjson evidence_cut "$(evidence_cut)" \
