@@ -129,7 +129,11 @@ class Take(Folder):
         tool = self.root / "bin/virt-tar-out"
         tool.write_text(f"#!/bin/sh\n{script}\n")
         tool.chmod(0o755)
-        with patch.dict(os.environ, {"PATH": f"{self.root}/bin:{os.environ['PATH']}"}):
+        # Not the guest's real folder name: under CI no test names a live path (APIARY-4172).
+        with (
+            patch.dict(os.environ, {"PATH": f"{self.root}/bin:{os.environ['PATH']}"}),
+            patch.object(guest_files, "GUEST_DIR", "/invented/result"),
+        ):
             return guest_files.take_from_disk(Path("/invented.qcow2"), self.result)
 
     def test_the_copy_from_a_disk(self):
@@ -180,9 +184,13 @@ class Runner(Folder):
         tool = self.root / "bin/virt-tar-out"
         tool.write_text(f"#!/bin/sh\nexec tar -C {self.guest} -cf - .\n")
         tool.chmod(0o755)
+        body = (HERE / "guest_files.py").read_text()
+        self.assertEqual(body.count(guest_files.GUEST_DIR), 1)
+        copy = self.root / "bin/guest_files.py"
+        copy.write_text(body.replace(guest_files.GUEST_DIR, "/invented/result"))
         script = f"""set -euo pipefail
 export PATH={self.root}/bin:$PATH
-result={self.result} script_dir={HERE} overlay=/invented guest_kind=desktop live_video=false
+result={self.result} script_dir={self.root}/bin overlay=/invented guest_kind=desktop live_video=false
 hash=0 sample=/x/sample job=job run_id= live_interactive=0 control_mode= network_mode=isolated
 fake_internet=false run_net=isolated pcap_max_packets=1 zeek_max_bytes=100
 {cut}
