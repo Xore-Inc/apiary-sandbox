@@ -143,6 +143,8 @@ class Take(Folder):
 
     def test_a_copy_that_fails(self):
         self.assertEqual(self.disk("exit 1"), 1)
+        record = json.loads((self.result / "guest-files.json").read_text())
+        self.assertTrue(record["ended"])
 
     def test_a_copy_that_does_not_end(self):
         with patch.object(guest_files, "MAX_SECONDS", 0.3):
@@ -174,7 +176,7 @@ class Names(unittest.TestCase):
 class Runner(Folder):
     """The runner's own lines from the copy to the end, with stand-ins for the tools."""
 
-    def run_tail(self) -> dict:
+    def run_tail(self, copy_ends: str = "") -> dict:
         start = RUNNER.index("if [[ $guest_kind != android ]]; then\n  # The guest's root decides")
         tail = RUNNER[start : RUNNER.index('setfacl -b "$result"')]
         cut = RUNNER[RUNNER.index("evidence_cut() {") : RUNNER.index("stop_capture() {")]
@@ -182,7 +184,7 @@ class Runner(Folder):
         (self.result / "egress-summary.json").write_text('{"packets":0}')
         (self.root / "bin").mkdir()
         tool = self.root / "bin/virt-tar-out"
-        tool.write_text(f"#!/bin/sh\nexec tar -C {self.guest} -cf - .\n")
+        tool.write_text(f"#!/bin/sh\n{copy_ends}\nexec tar -C {self.guest} -cf - .\n")
         tool.chmod(0o755)
         body = (HERE / "guest_files.py").read_text()
         self.assertEqual(body.count(guest_files.GUEST_DIR), 1)
@@ -216,6 +218,18 @@ fake_internet=false run_net=isolated pcap_max_packets=1 zeek_max_bytes=100
         (self.guest / "exit-status.txt").write_text("completed\n")
         report = self.run_tail()
         self.assertEqual((report["exit_status"], report["evidence_cut"]), ("completed", []))
+
+    def test_a_failed_copy_ends_no_run(self):
+        (self.guest / "exit-status.txt").write_text("completed\n")
+        report = self.run_tail("exit 1")
+        self.assertEqual(report["exit_status"], "guest-no-result")
+        self.assertEqual(len(report["evidence_cut"]), 1)
+        self.assertIn("guest results: ended early", report["evidence_cut"][0])
+        self.assertEqual((self.result / "network.pcap").read_text(), "host")
+
+    def test_a_copy_without_a_record_is_named(self):
+        (self.result / "guest-files.json").mkdir()  # the copy cannot write it
+        self.assertIn("guest results: not copied", self.run_tail()["evidence_cut"])
 
     def test_a_long_exit_status(self):
         (self.guest / "exit-status.txt").write_bytes(b"\x1b[31m" + b"a" * 100_000)

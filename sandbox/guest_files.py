@@ -178,12 +178,14 @@ def take_from_disk(disk: Path, result: Path) -> int:
             process.wait()
     if late.is_set():
         record["ended"] = "time"
+    elif code and not record["ended"]:
+        record["ended"] = "the copy failed"
     with os.fdopen(
         os.open(result / RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w"
     ) as out:
         json.dump(record, out)
     # Stopped by us, what came until then counts; a copy that failed by itself does not.
-    return 0 if record["ended"] in ("limit", "time") or code == 0 and not record["ended"] else 1
+    return 0 if record["ended"] in ("", "limit", "time") else 1
 
 
 def main() -> int:
