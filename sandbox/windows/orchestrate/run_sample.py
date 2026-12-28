@@ -1908,6 +1908,15 @@ def detonate_inguest(
         "interactivity": "off" if options["interactivity"] == "live" else options["interactivity"],
         "network_mode": options["network_mode"],
     }
+    # #4673: only the pushed orchestrator knows these; the image's own would
+    # run the sample in its usual place without a word.
+    for key in ("start_subfolder", "working_directory"):
+        if options.get(key):
+            if not v3:
+                raise RuntimeError(
+                    f"{key} needs the sandbox's own guest orchestrator; this run has none"
+                )
+            extra[key] = options[key]
     if v3:
         extra["version"] = 3
         extra["automation"] = options.get("automation")
@@ -2082,6 +2091,15 @@ def detonate_inguest(
     _write_json(out / "egress-summary.json", egress)
     flows = winsbx.pcap_flows(capture.pcap) if capture else {}
     events = winsbx.read_sysmon(out / "sysmon-events.jsonl")
+    if not (probe or url_run):
+        observed, refused = winsbx.observed_placement(
+            events, winsbx.csv_lines(out / "orchestrator.log", 4000)
+        )
+        applied.update(observed)
+        if refused:
+            meta["run_status"] = "failed"
+            meta["run_status_detail"] = f"The guest refused the requested location: {refused}"
+            (out / "metadata.json").write_text(json.dumps(meta, indent=2))
     # #4400: every export event's origin (the sample's tree, tooling, the image's
     # baseline, the rest), the same Scope the live pump used.
     export_feed = scoped_export(events, "" if probe else run_name, url_run, baseline)

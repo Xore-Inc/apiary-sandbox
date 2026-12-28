@@ -46,6 +46,10 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
+# run_layout.py sits two folders up, in the repo and as installed.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+import run_layout  # noqa: E402
+
 LIBEXEC = Path(os.environ.get("SANDBOX_LIBEXEC", "/usr/local/libexec/honeypot-sandbox"))
 NETGW_PY = Path(os.environ.get("NETGW_PY", str(LIBEXEC / "netgw.py")))
 NETGW_WAIT_BUSY_SECONDS = 600
@@ -308,6 +312,15 @@ def normalize_options(
     elevate = bool(raw.get("elevate"))
     if location in ("windows", "root") and not elevate:
         raise RunOptionError(f"start location {location} needs elevate")
+    # #4673: a folder below the start location, and where the sample starts.
+    try:
+        subfolder, working_directory = run_layout.layout(
+            "windows", location, raw.get("start_subfolder"), raw.get("working_directory")
+        )
+    except ValueError as error:
+        raise RunOptionError(str(error)) from None
+    if url_run and (subfolder or working_directory):
+        raise RunOptionError("a URL run takes no subfolder or working directory")
     image = str(raw.get("guest_image") or DEFAULT_IMAGE).strip()
     if image == "default":
         image = DEFAULT_IMAGE
@@ -371,7 +384,10 @@ def normalize_options(
     if not 30 <= idle <= 900:
         raise RunOptionError("idle_fallback_seconds must be between 30 and 900")
     automation = normalize_automation(raw.get("automation"))
+    # Only when asked for: a run without them records what it did before.
+    asked = {"start_subfolder": subfolder, "working_directory": working_directory}
     return {
+        **{key: value for key, value in asked.items() if value},
         "control_mode": control_mode,
         "extend_max_seconds": extend_max,
         "idle_fallback_seconds": idle,
@@ -817,6 +833,26 @@ def run_name_for(options: dict, sha: str, kind: str, capture_name: str = "") -> 
         name = capture
     name = name.lstrip(".") or f"{sha[:16]}{ext}"
     return name[:128]
+
+
+def observed_placement(events: list[dict], log_lines: list[str]) -> tuple[dict, str]:
+    """#4673: where the guest put the sample, where the process it started
+    stood, and why it refused the request ("" when it did not). What the run
+    does not show is "unknown", never what was asked for."""
+    placed = refused = cwd = ""
+    for line in log_lines:
+        message = line.partition(" ")[2]
+        if message.startswith("sample_placed "):
+            placed = message.removeprefix("sample_placed ")
+        elif message.startswith("placement : REFUSED -- "):
+            refused = message.removeprefix("placement : REFUSED -- ")[:300]
+    for event in events:
+        data = event["data"]
+        if placed and event.get("id") == 1:
+            if placed.lower() in str(data.get("CommandLine", "")).lower():
+                cwd = str(data.get("CurrentDirectory", ""))[:512]
+                break
+    return {"sample_path": placed[:512] or "unknown", "working_dir": cwd or "unknown"}, refused
 
 
 # --- network mode ------------------------------------------------------------------------------
