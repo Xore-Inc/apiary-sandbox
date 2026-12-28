@@ -112,7 +112,7 @@ agent, streamed the sample in base64, and called `guest-exec` to run it.
 
 The **Linux runner** refuses this outright. Samples are injected with
 `virt-copy-in` / libguestfs **while the VM is powered off**, results are
-extracted with `virt-copy-out` after forced shutdown, and the overlay is then
+extracted with `virt-tar-out` after forced shutdown, and the overlay is then
 destroyed. There is no host-to-guest management service at all, so a
 compromised guest has no channel to push data back through.
 

@@ -24,6 +24,8 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+MAX_FAKENET_LOG = 16 * 1024 * 1024
+
 # Regex patterns
 RE_IP = re.compile(r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b")
 RE_URL = re.compile(r'https?://[^\s\'"<>)\]]+', re.IGNORECASE)
@@ -220,8 +222,9 @@ def parse_sysmon_jsonl(path: Path, limit: int = 2_000_000) -> dict:
     except OSError:
         return {**iocs, "dns_domains": [], "remote_ips": []}
     with handle:
-        for n, line in enumerate(handle):
-            if n >= limit:
+        for _ in range(limit):
+            line = handle.readline(65537)
+            if not line:
                 break
             if len(line) > 65536:
                 continue
@@ -275,7 +278,8 @@ def parse_fakenet_log(log_path: Path) -> dict:
     iocs = {"http_requests": [], "downloaded_urls": []}
     if not log_path.exists():
         return iocs
-    content = log_path.read_text(errors="replace")
+    with log_path.open("rb") as handle:
+        content = handle.read(MAX_FAKENET_LOG).decode("utf-8", "replace")
     for url in RE_URL.findall(content):
         if url not in iocs["downloaded_urls"]:
             iocs["downloaded_urls"].append(url)

@@ -11,7 +11,7 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/extract-linux-boot.sh"
 target=/usr/local/libexec/honeypot-sandbox
 install -d -m 0755 -o root -g root "$target"
-for file in cleanup_receipt.py honeypot-sandbox-purge.py run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py guest-interact.py guest-monitor.py run_layout.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh bridge-isolation.sh seal-linux-base.sh egress-summary.py; do
+for file in cleanup_receipt.py guest_files.py honeypot-sandbox-purge.py run-linux-sample.sh guest-runner.sh guest-pe-forensics.py guest-payload-classifier.py guest-clean-strings.py guest-interact.py guest-monitor.py run_layout.py linux-runner.service worker.sh process-web-requests.sh export-result.py status-export.py cleanup.sh linux-isolation.sh bridge-isolation.sh seal-linux-base.sh egress-summary.py; do
   install -m 0755 -o root -g root "$script_dir/$file" "$target/$file"
 done
 # #4182: the desktop guest's domain renderer and runner unit.

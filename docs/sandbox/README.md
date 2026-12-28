@@ -116,7 +116,7 @@ host or forwarded packet. It never enables IP forwarding or libvirt NAT.
 
 Samples are injected only while the analysis VM is powered off using
 `virt-copy-in`/libguestfs. Results and PCAP are extracted only after forced
-shutdown using `virt-copy-out`. The overlay is then destroyed. This avoids a
+shutdown using `virt-tar-out` (`guest_files.py`). The overlay is then destroyed. This avoids a
 host-to-guest management service and prevents a compromised guest from pushing
 data back to the host.
 
@@ -149,7 +149,7 @@ flowchart TB
   end
 
   overlay -->|"virt-copy-in while powered off"| vm
-  vm -->|"forced shutdown, then<br/>virt-copy-out"| overlay
+  vm -->|"forced shutdown, then<br/>virt-tar-out"| overlay
   overlay -->|"exported once, then destroyed"| inbox
 
   vm <--> bridge
@@ -257,7 +257,7 @@ repository.
 |---|---|
 | Boundary | A transient KVM domain (`virt-install --transient`), never a container. Fresh qcow2 overlay on the read-only Ubuntu 24.04 base, destroyed with the domain after extraction. |
 | Base image | Root-owned `0444`, labelled `virt_content_t`, on a read-only bind mount of `base/` (`seal-linux-base.sh`, `honeypot-sandbox-base.mount`, #4047). The runner refuses an unsealed base. `chattr +i` is not used: libvirt relabels and locks every image in the backing chain by opening it read-write, which fails with `EPERM` on an immutable file (the guest never starts); on a read-only mount the same calls fail with `EROFS`, which libvirt accepts. `prepare-linux-base.sh` and `extract-linux-boot.sh` unseal and reseal around their writes. |
-| Sample delivery | `virt-customize` copies the sample into the powered-off overlay. Results come back with `virt-copy-out` after power-off. No guest agent, no shared folder, no SSH. |
+| Sample delivery | `virt-customize` copies the sample into the powered-off overlay. Results come back with `virt-tar-out` after power-off: known plain files only, each up to a limit. No guest agent, no shared folder, no SSH. |
 | Guest hardware | 2 vCPU (`host-model`, VMX removed), 3 GiB (`SANDBOX_VM_MEMORY_MB`), one SATA disk, one virtio NIC with a fixed per-job MAC and the `honeypot-sandbox-strict` nwfilter (no MAC spoofing, no non-IP L2). No graphics, video, sound or host devices. Since #4047 also no `org.qemu.guest_agent.0` virtio-serial channel (virt-install adds one by default), no USB controller, no balloon, no vmport and no virtio-rng: the 6.8 guest kernel seeds its CRNG from RDRAND/RDSEED (`crng init done` at 0.02 s). The q35 chipset's iTCO watchdog and PS/2 controller cannot be removed; the watchdog powers the guest off instead of resetting it, and `on_reboot`/`on_crash` destroy the guest, so it cannot re-run itself. |
 | Sample process | uid 1500, `setpriv --no-new-privs`, under `strace -ff`, `timeout 120s` (TERM, then KILL 10 s later). The guest kernel is the only one the sample can attack. |
 | Host confinement | QEMU runs as `qemu` under SELinux sVirt (host is `Enforcing`); the libguestfs appliance that injects and extracts also uses the libvirt backend, so it is confined the same way. |

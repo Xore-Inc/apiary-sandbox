@@ -46,8 +46,9 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-# run_layout.py sits two folders up, in the repo and as installed.
+# guest_files.py and run_layout.py sit two folders up, in the repo and as installed.
 sys.path.append(str(Path(__file__).resolve().parents[2]))
+import guest_files  # noqa: E402
 import run_layout  # noqa: E402
 
 LIBEXEC = Path(os.environ.get("SANDBOX_LIBEXEC", "/usr/local/libexec/honeypot-sandbox"))
@@ -107,6 +108,18 @@ MAX_SYSMON_EXPORT = (
     1024 * 1024 * 1024
 )  # sysmon-events.jsonl / sysmon.evtx of a full-capture run (#4370)
 SYSMON_LOG_FILES = ("sysmon.evtx", "sysmon-events.jsonl")
+# What the host records about a run in its result folder, or reads there only when it
+# recorded it: never taken from the guest (safe_copy_tree).
+HOST_NAMES = frozenset(
+    """
+    actions.jsonl egress-summary.json evidence-cut.json extra.json guest.pcap host.pcap ids
+    ids-follow.json ids-follow.log input.jsonl ioc_extracted.json live-control.log memory.dmp
+    metadata.json netgw netgw-down.log netgw-up.log network.pcap recording-run.json recording.log
+    report.html report.pdf screen.meta screen.webm screenshots stats.jsonl suricata_alerts.json
+    tcpdump-guest.log tcpdump.log telemetry-pump.log telemetry-stats.json telemetry.jsonl webpage
+    zeek_logs
+    """.split()
+)
 MAX_LIST = 500
 
 # Extensions by detected type, for change_extension / hide_source.
@@ -561,7 +574,7 @@ def export_dom_shots(dom: Path, artifact_dir: Path, job: str) -> int:
             or not re.fullmatch(r"\d{3}-[A-Za-z0-9]{1,8}\.jpg", path.name)
         ):
             continue
-        if path.stat().st_size > MAX_DOM_SHOT or path.read_bytes()[:3] != b"\xff\xd8\xff":
+        if path.stat().st_size > MAX_DOM_SHOT or guest_files.head(path, 3) != b"\xff\xd8\xff":
             continue
         dest = artifact_dir / f"{job}.dom-{path.name}"
         shutil.copyfile(path, dest)
@@ -687,7 +700,7 @@ def mitm_summary(mitm_dir: Path, artifact_dir: Path, job: str, probe: bool = Fal
     total = 0
     flows_file = mitm_dir / "flows.jsonl"
     if flows_file.is_file() and not flows_file.is_symlink():
-        for line in flows_file.read_bytes()[:8_000_000].decode("utf-8", "replace").splitlines():
+        for line in guest_files.head(flows_file, 8_000_000).decode("utf-8", "replace").splitlines():
             try:
                 flow = json.loads(line)
             except ValueError:
@@ -727,11 +740,12 @@ def key_lines(path: Path) -> list[bytes]:
     """The well-formed NSS key log lines of `path` (a plain file of at most
     MAX_KEY_LOG bytes); anything else in it is dropped. The guest's file is
     the sample's to write, so nothing in it is trusted beyond that shape."""
-    if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_KEY_LOG:
+    found = guest_files.read(path, MAX_KEY_LOG)
+    if found is None or found[1]:
         return []
-    return [
-        line.strip() for line in path.read_bytes().splitlines() if KEY_LINE.fullmatch(line.strip())
-    ][:200_000]
+    return [line.strip() for line in found[0].splitlines() if KEY_LINE.fullmatch(line.strip())][
+        :200_000
+    ]
 
 
 def export_ssl_keys(
@@ -1372,7 +1386,7 @@ def _read_png(data: bytes):
 
 
 def read_image(path: Path):
-    data = path.read_bytes()[: 256 * 1024 * 1024]
+    data = guest_files.head(path, 256 * 1024 * 1024)
     return _read_ppm(data) or _read_png(data)
 
 
@@ -1524,8 +1538,16 @@ def safe_copy_tree(src: Path, dest: Path) -> dict:
     point libguestfs presents as one), a device node or a FIFO is skipped and
     counted, never opened. Regular files are opened with O_NOFOLLOW and
     re-checked with fstat, sizes are capped per file and in total, and names
-    are sanitised so nothing lands outside `dest`."""
-    stats = {"copied": 0, "skipped_links": 0, "skipped_special": 0, "skipped_size": 0}
+    are sanitised so nothing lands outside `dest`. A name the host writes itself,
+    now or later in the run, is the host's: such a file of the guest is left out,
+    and none replaces a file that is there."""
+    stats = {
+        "copied": 0,
+        "skipped_links": 0,
+        "skipped_special": 0,
+        "skipped_size": 0,
+        "skipped_host_names": 0,
+    }
     total = 0
     dest.mkdir(parents=True, exist_ok=True)
     for root, dirs, files in os.walk(src, followlinks=False):
@@ -1563,14 +1585,21 @@ def safe_copy_tree(src: Path, dest: Path) -> dict:
                 *[re.sub(r"[^A-Za-z0-9._ -]", "_", p).lstrip(".") or "_" for p in rel.parts]
             )
             target_dir = dest / safe_rel
-            target_dir.mkdir(parents=True, exist_ok=True)
             target = target_dir / (re.sub(r"[^A-Za-z0-9._ -]", "_", name).lstrip(".") or "_")
+            if target.relative_to(dest).parts[0] in HOST_NAMES or os.path.lexists(target):
+                stats["skipped_host_names"] += 1
+                continue
+            try:
+                target_dir.mkdir(parents=True, exist_ok=True)
+            except (FileExistsError, NotADirectoryError):  # a file is there under that name
+                stats["skipped_host_names"] += 1
+                continue
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
             try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     stats["skipped_special"] += 1
                     continue
-                with os.fdopen(fd, "rb") as reader, open(target, "wb") as writer:
+                with os.fdopen(fd, "rb") as reader, open(target, "xb") as writer:
                     fd = -1
                     shutil.copyfileobj(reader, writer, 1 << 20)
                 total += target.stat().st_size
@@ -1608,11 +1637,7 @@ def sysmon_job() -> dict | None:
 
 def read_sysmon(path: Path, limit: int = SYSMON_EXPORT_MAX) -> list[dict]:
     events = []
-    try:
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_SYSMON_EXPORT)
-    except OSError:
-        return events
+    raw = guest_files.head(path, MAX_SYSMON_EXPORT)
     text = (
         raw.decode("utf-8-sig", "replace")
         if raw[:2] not in (b"\xff\xfe", b"\xfe\xff")
@@ -1932,10 +1957,7 @@ def _int(value) -> int:
 
 
 def csv_lines(path: Path, limit: int = 400) -> list[str]:
-    try:
-        raw = path.read_bytes()[: 4 * 1024 * 1024]
-    except OSError:
-        return []
+    raw = guest_files.head(path, 4 * 1024 * 1024)
     text = (
         raw.decode("utf-16", "replace")
         if raw[:2] in (b"\xff\xfe", b"\xfe\xff")
@@ -2327,23 +2349,20 @@ def _netlog_events(path: Path, limit: int = 400000):
     browser killed before it wrote the end) is read event by event; a browser
     killed before it stitched the file leaves its events in
     `<file>.inprogress/` (constants.json + event_file_*.json), read the same way."""
-    try:
-        raw = path.read_bytes()[: 256 * 1024 * 1024].decode("utf-8", "replace")
-    except OSError:
-        raw = ""
+    raw = guest_files.head(path, 256 * 1024 * 1024).decode("utf-8", "replace")
     inprogress = path.with_name(path.name + ".inprogress")
     if not raw.strip() and inprogress.is_dir():
         parts = []
         constants = inprogress / "constants.json"
         if constants.is_file():
             parts.append(
-                constants.read_bytes()[: 16 * 1024 * 1024]
+                guest_files.head(constants, 16 * 1024 * 1024)
                 .decode("utf-8", "replace")
                 .rstrip()
                 .rstrip(",")
             )
         body = "".join(
-            p.read_bytes()[: 128 * 1024 * 1024].decode("utf-8", "replace")
+            guest_files.head(p, 128 * 1024 * 1024).decode("utf-8", "replace")
             for p in sorted(inprogress.glob("event_file_*.json"))[:200]
         )
         raw = (parts[0] if parts else '{"constants": {}') + ',\n"events": [\n' + body
@@ -2481,10 +2500,7 @@ def parse_moz_log(directory: Path, target: str) -> dict:
     is paired with the next response on the same thread."""
     blocks: list = []
     for path in sorted(directory.glob("moz*"))[:20]:
-        try:
-            lines = path.read_bytes()[: 128 * 1024 * 1024].decode("utf-8", "replace").splitlines()
-        except OSError:
-            continue
+        lines = guest_files.head(path, 128 * 1024 * 1024).decode("utf-8", "replace").splitlines()
         current = None
         for line in lines:
             m = re.search(r"\[(?:Parent|Socket)[^\]]*\]: [A-Z]/nsHttp\s(.*)$", line)
@@ -2675,7 +2691,7 @@ def collect_downloads(
                     }
                 )
                 continue
-            data = path.read_bytes()
+            data = guest_files.head(path, size)
             sha = hashlib.sha256(data).hexdigest()
             dest = RUN_DOWNLOADS_DIR / sha
             if not dest.exists():

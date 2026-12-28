@@ -6,12 +6,17 @@ import collections
 import json
 import re
 import subprocess
+import sys
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import guest_files  # noqa: E402
+
 MAX_TEXT = 32768
 MAX_LINES = 200
+MAX_TRACE_LINE = 256 * 1024
 MAX_BUNDLE_FILE = 1024 * 1024
 MAX_BUNDLE_TOTAL = 8 * 1024 * 1024
 BUNDLE_FILES = (
@@ -59,10 +64,7 @@ BUNDLE_FILES = (
 
 
 def text(path: Path, limit=MAX_TEXT):
-    try:
-        return path.read_bytes()[:limit].decode("utf-8", "replace")
-    except OSError:
-        return ""
+    return guest_files.head(path, limit).decode("utf-8", "replace")
 
 
 def lines(path: Path, limit=MAX_LINES):
@@ -91,19 +93,21 @@ def diagnostics_path(output: Path):
 
 def write_diagnostics_bundle(result: Path, output: Path):
     total = 0
+    shortened = {}
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name in BUNDLE_FILES:
-            path = result / name
-            try:
-                if path.is_symlink() or not path.is_file():
-                    continue
-                data = path.read_bytes()[:MAX_BUNDLE_FILE]
-            except OSError:
+            found = guest_files.read(result / name, MAX_BUNDLE_FILE)
+            if found is None:
                 continue
+            data, more = found
             if total + len(data) > MAX_BUNDLE_TOTAL:
                 break
             archive.writestr(name, data)
             total += len(data)
+            if more:
+                shortened[name] = len(data)
+        if shortened:
+            archive.writestr("shortened.json", json.dumps({"kept_bytes": shortened}))
     output.chmod(0o640)
 
 
@@ -173,6 +177,8 @@ def parse_time(value):
 
 def pcap_summary(path: Path):
     summary = {"packets": 0, "bytes": 0, "protocols": {}, "events": [], "attempts": []}
+    if path.is_symlink() or not path.is_file():
+        return summary
     try:
         summary["bytes"] = path.stat().st_size
         completed = subprocess.run(
@@ -305,9 +311,14 @@ def process_tree(
             continue
         pending = ""
         try:
-            with trace.open(encoding="utf-8", errors="replace") as handle:
-                for n, line in enumerate(handle):
-                    if n >= max_lines:
+            handle = guest_files.open_plain(trace)
+            if handle is None:
+                continue
+            with handle:
+                for _ in range(max_lines):
+                    # strace writes short lines; a file without line ends is not read whole.
+                    line = handle.readline(MAX_TRACE_LINE).decode("utf-8", "replace")
+                    if not line:
                         break
                     if " +++ " in line[:40]:
                         m = RE_END.match(line)
@@ -536,6 +547,8 @@ def files_written(changed: list, limit: int = 300, process: str = ""):
 
 def dns_pcap_summary(path: Path):
     summary = {"queries": [], "events": []}
+    if path.is_symlink() or not path.is_file():
+        return summary
     try:
         completed = subprocess.run(
             ["tcpdump", "-nn", "-vvv", "-c", "5000", "-r", str(path), "port", "53"],
@@ -756,11 +769,7 @@ def monitor_summary(path: Path):
     """#4338: what the live guest monitor saw (counts only; the events stayed
     in the live feed and in the guest's own monitor-events.jsonl)."""
     counts = {}
-    try:
-        with path.open("rb") as handle:  # bounded read, never the whole file (#4209)
-            data = handle.read(8 * 1024 * 1024).decode("utf-8", "replace")
-    except OSError:
-        return None
+    data = text(path, 8 * 1024 * 1024)  # bounded read, never the whole file (#4209)
     for line in data.splitlines():
         try:
             kind = json.loads(line).get("k")
@@ -829,7 +838,7 @@ def netgw_summary(result: Path, report: dict, run_options):
     if flows_file.exists():
         flows = []
         total = 0
-        for line in flows_file.read_bytes()[:8_000_000].decode("utf-8", "replace").splitlines():
+        for line in text(flows_file, 8_000_000).splitlines():
             try:
                 flow = json.loads(line)
             except ValueError:

@@ -885,7 +885,11 @@ def diff_registry_against_baseline(out_dir: Path):
         if not after_path.exists():
             continue
         baseline_text = baseline_path.read_bytes().decode("utf-16", errors="replace").splitlines()
-        after_text = after_path.read_bytes().decode("utf-16", errors="replace").splitlines()
+        after_text = (
+            winsbx.guest_files.head(after_path, winsbx.MAX_LOG_FILE)
+            .decode("utf-16", errors="replace")
+            .splitlines()
+        )
         lines_out.append(f"=== {label} ===")
         lines_out.extend(
             difflib.unified_diff(
