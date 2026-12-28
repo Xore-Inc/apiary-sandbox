@@ -58,16 +58,17 @@ def test_the_capture_is_stopped_at_the_byte_limit(tmp_path):
 
 @pytest.mark.skipif(not shutil.which("jq"), reason="jq not installed")
 def test_the_report_lists_what_was_cut(tmp_path):
-    def cut() -> list:
+    def cut(guest_kind="android") -> list:
         return json.loads(
             bash(
-                f"result={tmp_path}; pcap_max_packets=10; zeek_max_bytes=100\n"
+                f"result={tmp_path}; pcap_max_packets=10; zeek_max_bytes=100; guest_kind={guest_kind}\n"
                 + shell_function("evidence_cut")
                 + "evidence_cut"
             )
         )
 
     assert cut() == []
+    assert cut("desktop") == ["guest results: not copied"]
     (tmp_path / "tcpdump.log").write_text("10 packets captured\n")
     (tmp_path / "zeek_logs").mkdir()
     (tmp_path / "zeek_logs/conn.log").write_bytes(b"x" * 100)
