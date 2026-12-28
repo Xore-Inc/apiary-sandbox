@@ -24,6 +24,7 @@ fi
 netgw_probe=false
 [[ ${5:-} == --netgw-probe ]] && netgw_probe=true
 
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root_dir=/var/lib/honeypot-sandbox
 if [[ -r /etc/default/honeypot-sandbox ]]; then
   # Root-owned policy only; never source request or sample-controlled content.
@@ -350,7 +351,6 @@ if [[ -n $run_options_file ]] && [[ $(jq -r '(.options.tools // []) | length' "$
   fi
 fi
 
-script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # #4041: fail closed. In isolated mode no guest boots unless the host
 # egress-deny tables for virbr-hpsbx are loaded and the network still has no
 # <forward> and no host address (linux-isolation.sh verify).
