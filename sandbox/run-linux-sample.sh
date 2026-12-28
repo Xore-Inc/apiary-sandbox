@@ -500,6 +500,8 @@ evidence_cut() {
     while IFS= read -r f; do cut+=("$f"); done < <(jq -r '(.shortened[] | "\(.): byte limit"),
       (.left_out | to_entries[] | "guest results: \(.value) left out (\(.key))"),
       (select(.ended != "") | "guest results: ended early (\(.ended))")' "$result/guest-files.json" 2>/dev/null)
+  elif [[ $guest_kind != android ]]; then
+    cut+=("guest results: not copied")
   fi
   ((${#cut[@]})) || {
     echo '[]'; return 0
@@ -1029,7 +1031,9 @@ fi
 if [[ $guest_kind != android ]]; then
   # The guest's root decides what lies in that folder: only known plain files come
   # over, each up to a limit, never over a file of the host (guest_files.py).
-  python3 -I "$script_dir/guest_files.py" take --disk "$overlay" --result "$result"
+  # Without them the run still has the host's own capture: the report says so.
+  python3 -I "$script_dir/guest_files.py" take --disk "$overlay" --result "$result" ||
+    echo "guest results could not be copied" >&2
 fi
 printf '%s  %s\n' "$hash" "$(basename "$sample")" >"$result/submitted.sha256"
 # #4568: the sources the run's replay is recorded from (sandbox/live/linux_replay.py,
