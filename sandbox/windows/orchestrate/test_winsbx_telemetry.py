@@ -375,6 +375,7 @@ class SampleScope(unittest.TestCase):
         self.assertEqual(len(b["registry_changes"]), winsbx.MAX_LIST)
         self.assertIn("Run\\Proof", b["registry_changes"][0])
         self.assertEqual([t["id"] for t in b["behaviour"]["techniques"]], ["T1547.001"])
+        self.assertEqual(b["behaviour"]["techniques"][0]["basis"], "observed")
         self.assertEqual(b["behaviour"]["tags"], ["persistence"])
         self.assertEqual(b["process_tree"][0]["origin"], "sample")
         # The same noise without the sample: no technique, no tag.
@@ -391,7 +392,14 @@ class SampleScope(unittest.TestCase):
                 json.dumps(
                     {
                         "behaviour": {
-                            "techniques": [{"id": "T1547.001", "name": "Run keys", "evidence": "x"}]
+                            "techniques": [
+                                {
+                                    "id": "T1547.001",
+                                    "name": "Run keys",
+                                    "evidence": "x",
+                                    "basis": "observed",
+                                }
+                            ]
                         }
                     }
                 )
@@ -401,6 +409,7 @@ class SampleScope(unittest.TestCase):
             )
         self.assertEqual([t["id"] for t in got["techniques"]], ["T1547.001"])
         self.assertEqual((got["risk_score"], got["risk_level"]), (30, "medium"))
+        self.assertEqual(got["techniques"][0]["basis"], "observed")
 
     def test_the_sandboxs_own_script_blocks_are_not_iocs(self):
         import extract_iocs

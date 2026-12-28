@@ -2,6 +2,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 EXPORT_PATH = Path(__file__).with_name("export-result.py")
@@ -197,6 +198,38 @@ class ConfirmedIOCs(unittest.TestCase):
         iocs = EXPORT.build_iocs(run, [])
         self.assertEqual(iocs["confirmed_remote_ips"], [])
         self.assertEqual(iocs["static_only_remote_ips"], ["203.0.113.9"])
+
+
+class TechniqueBasis(unittest.TestCase):
+    """APIARY#4711: an import table shows what a file could do, not what it did."""
+
+    def test_each_technique_says_whether_it_was_seen_or_read_off_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            result = root / "result"
+            result.mkdir()
+            (result / "started-at.txt").write_text("2026-12-28T00:00:00Z")
+            (result / "files-created-or-changed.tsv").write_text("/etc/cron.d/x\n")
+            (result / "pe-forensics.json").write_text(
+                json.dumps({"detected": True, "suspicious_imports": {"process injection": ["x"]}})
+            )
+            (result / "report.json").write_text("{}")
+            (root / "request.json").write_text(json.dumps({"sha256": "a" * 64}))
+            out = root / "out.json"
+            argv = ["export-result.py", "--request", str(root / "request.json")]
+            argv += ["--result", str(result), "--output", str(out)]
+
+            def path(value):
+                # main() takes results from below one fixed folder only.
+                return root if value == "/var/lib/honeypot-sandbox/results" else Path(value)
+
+            with (
+                unittest.mock.patch("sys.argv", argv),
+                unittest.mock.patch.object(EXPORT, "Path", path),
+            ):
+                EXPORT.main()
+            found = {t["id"]: t["basis"] for t in json.loads(out.read_text())["techniques"]}
+        self.assertEqual(found, {"T1053.003": "observed", "T1055": "inferred"})
 
 
 if __name__ == "__main__":

@@ -1756,7 +1756,8 @@ def sample_behaviour(events: list[dict], origins: list) -> dict:
 
     def add(tid, name, evidence, tag):
         if not any(t["id"] == tid for t in techniques):
-            techniques.append({"id": tid, "name": name, "evidence": evidence[:256]})
+            entry = {"id": tid, "name": name, "evidence": evidence[:256]}
+            techniques.append({**entry, "basis": "observed"})
         if tag and tag not in tags:
             tags.append(tag)
 

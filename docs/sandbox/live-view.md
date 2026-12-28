@@ -351,7 +351,9 @@ Behaviour tags and key findings count only `sample`: in the live workspace
 (`behaviourTags`, the dashboard), and in `extra.json` `behaviour` (techniques and
 tags from the sample's process creation, registry and file events), which the
 exported result adds to its techniques. Every capped list in `extra.json` puts
-the sample's entries first. The sandbox's own PowerShell (`C:\Analysis`, a URL
+the sample's entries first. Each technique in a result carries `basis`:
+`observed` (it happened while the sample ran) or `inferred` (read off the file
+itself, as the Linux run's import-table rules do). The sandbox's own PowerShell (`C:\Analysis`, a URL
 run's launcher) is no longer read for download URLs or cradles. The Processes
 tab's "Only important" hides `tooling` and `baseline` and keeps the sample's
 tree; every process stays listed with it off (#4373).
