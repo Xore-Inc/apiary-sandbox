@@ -123,6 +123,7 @@ has_run_config=false
 live_video=false
 live_interactive=0
 run_id=
+attempt=0
 recording_expires_at=
 run_net=isolated
 run_tls=false
@@ -271,6 +272,10 @@ if [[ -n $run_options_file ]]; then
   run_id=$(jq -r '.options.run_id // ""' "$run_options_file")
   [[ -z $run_id || $run_id =~ ^run_[0-9a-f]{8,64}$ ]] || {
     echo "bad run id" >&2; exit 1
+  }
+  attempt=$(jq -r '.options.attempt // 0' "$run_options_file")
+  [[ $attempt =~ ^[0-9]{1,3}$ ]] || {
+    echo "bad attempt" >&2; exit 1
   }
   recording_expires_at=$(jq -r '.options.recording_expires_at // ""' "$run_options_file")
   [[ -z $recording_expires_at || $recording_expires_at =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$ ]] || {
@@ -620,6 +625,21 @@ cleanup() {
   virsh destroy "$vm" >/dev/null 2>&1 || true
   virsh undefine "$vm" --nvram >/dev/null 2>&1 || virsh undefine "$vm" >/dev/null 2>&1 || true
   rm -f -- "$overlay" "/var/lib/libvirt/qemu/nvram/${vm}_VARS.fd" "${domain_xml:-/nonexistent}"
+  cleanup_receipt || echo "no clean-up receipt written for $job" >&2
+}
+# APIARY#4697: none of the steps above says when it failed, so look at what is
+# left: the guest, its disk and, on Android, its network and work directory.
+cleanup_receipt() {
+  local guest=no disk=no domains
+  if [[ $guest_kind == android ]]; then
+    if ! ip netns list 2>/dev/null | grep -q "^hpand-$android_short\\b"; then guest=yes; fi
+    if [[ ! -e $android_dir/runs/$job ]]; then disk=yes; fi
+  else
+    if domains=$(virsh list --all --name 2>/dev/null) && ! grep -qxF -- "$vm" <<<"$domains"; then guest=yes; fi
+    if [[ ! -e $overlay ]]; then disk=yes; fi
+  fi
+  python3 -I "$script_dir/cleanup_receipt.py" write --dir "$root_dir/export" --job "$job" \
+    --run-id "$run_id" --attempt "$attempt" "guest_removed=$guest" "disk_removed=$disk"
 }
 trap cleanup EXIT INT TERM
 
@@ -1029,7 +1049,7 @@ jq -n \
   --arg network "$network_mode" --arg fake_internet "$fake_internet" --arg run_net "$run_net" --arg guest_kind "$guest_kind" \
   --slurpfile egress "$result/egress-summary.json" \
   --argjson evidence_cut "$(evidence_cut)" \
-  '{version:1,evidence_cut:$evidence_cut,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,guest_image:(if $guest_kind == "desktop" then "ubuntu-desktop" elif $guest_kind == "arm64" then "debian-arm64" elif $guest_kind == "android" then "android14" else "ubuntu-noble" end),overlay_destroyed:true,egress:$egress[0]}' \
+  '{version:1,evidence_cut:$evidence_cut,job:$job,sha256:$sha256,sample:$sample,completed_at:$completed_at,exit_status:$exit_status,network:$network,network_mode:$run_net,fake_internet:$fake_internet,guest_image:(if $guest_kind == "desktop" then "ubuntu-desktop" elif $guest_kind == "arm64" then "debian-arm64" elif $guest_kind == "android" then "android14" else "ubuntu-noble" end),egress:$egress[0]}' \
   >"$result/report.json"
 setfacl -b "$result" "$result/console.log" 2>/dev/null || true
 chmod -R go-rwx "$result"

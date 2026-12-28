@@ -149,6 +149,23 @@ the host for a listing. Nothing is removed and the run is kept with its
 `purge.would_remove`. On the host, `honeypot-sandbox-purge.py --dry-run [--marker FILE]`
 prints the same listing.
 
+## Was the guest cleaned up (APIARY#4697)
+
+After its reset, every runner looks at what the reset left behind and writes
+`<job>.cleanup` beside the result (`sandbox/cleanup_receipt.py`). It names the job,
+the run and the attempt, and one yes or no per check:
+
+| Route | Checks |
+|---|---|
+| Linux, Android | `guest_removed`, `disk_removed` |
+| Windows | `guest_off`, `disk_reset` |
+| GHOSTS | `disk_reset`, `guest_restarted` |
+
+A check that could not be made is a no. The result itself is written before the
+reset, so it says nothing about it. The backend waits an hour for the receipt; a run
+without one shows its clean-up as not measured. CAPE runs write none yet. The purge
+removes receipts with the run's other files.
+
 ## Tools collection (#4223)
 
 - `POST /api/v1/workbench/tools?filename=` (administrators only) streams one

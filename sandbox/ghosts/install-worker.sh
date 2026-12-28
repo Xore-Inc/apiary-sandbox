@@ -26,6 +26,8 @@ if ! command -v smbclient >/dev/null 2>&1; then
 fi
 
 install -d -m 0755 -o root -g root "$target" "$target/orchestrate"
+# APIARY#4697: shared by all runners, one directory up.
+install -m 0755 -o root -g root "$script_dir/../cleanup_receipt.py" "$(dirname "$target")/cleanup_receipt.py"
 install -m 0755 -o root -g root "$script_dir/run_pending.sh" "$target/run_pending.sh"
 install -m 0755 -o root -g root "$script_dir/process-ghosts-web-requests.sh" "$target/process-ghosts-web-requests.sh"
 for file in "$script_dir"/orchestrate/*.py; do

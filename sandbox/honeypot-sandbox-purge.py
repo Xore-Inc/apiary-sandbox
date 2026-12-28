@@ -85,12 +85,14 @@ LINUX_SUFFIXES = (
     ".diagnostics.zip",
     ".host.pcap",
     ".guest.pcap",
+    ".cleanup",
     ".sslkeys.log",
     ".screen.webm",
     ".screen.meta",
 )
 WINDOWS_SUFFIXES = (
     ".json",
+    ".cleanup",
     ".diagnostics.zip",
     ".host.pcap",
     ".sslkeys.log",

@@ -39,6 +39,7 @@ pairs=(
   "$here/submit-capture.sh:/usr/local/sbin/honeypot-sandbox-submit"
   "$here/honeypot-sandbox-purge.py:$libexec/honeypot-sandbox-purge.py"
   "$here/image-inventory.py:$libexec/image-inventory.py"
+  "$here/cleanup_receipt.py:$libexec/cleanup_receipt.py"
   "$here/windows/process-windows-web-requests.sh:$libexec/windows/process-windows-web-requests.sh"
   "$here/windows/run_pending.sh:$libexec/windows/run_pending.sh"
   "$here/windows/orchestrate/winsbx.py:$libexec/windows/orchestrate/winsbx.py"

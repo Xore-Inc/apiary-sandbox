@@ -454,6 +454,8 @@ EXTRA_KEYS = (
     "webpages",
     # the workbench run the result belongs to (from the request marker)
     "run_id",
+    # APIARY#4697: and which attempt of that run (0: the request did not say)
+    "attempt",
     # #4370: the live telemetry channel's record (per boot, cross-check, drops).
     "telemetry",
     # #4400: techniques and tags from the sample's own process tree, origins.

@@ -53,10 +53,12 @@ Env vars:
 
 import argparse
 import hashlib
+import importlib
 import json
 import logging
 import os
 import subprocess
+import sys
 import time
 import urllib.request
 from datetime import UTC, datetime
@@ -66,6 +68,9 @@ try:
     import winrm
 except ImportError:
     winrm = None
+
+# Shared by the runners of all routes, in the repository and as installed.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -156,6 +161,32 @@ def revert_to_golden():
         )
     virsh(["start", VM_DOMAIN])
     log.info("Domain reset and running; waiting for WinRM")
+
+
+def hold_disk():
+    """Runs just before the reset, so nothing here may stop that."""
+    try:
+        return importlib.import_module("cleanup_receipt").hold_disk(VM_DISK)
+    except Exception:
+        log.error("cannot look at the used disk", exc_info=True)
+        return False
+
+
+def write_cleanup_receipt(results_dir: Path, job: str, used_disk) -> None:
+    """APIARY#4697: whether the reset worked, by what it left behind. This guest
+    is started again on its fresh disk."""
+    try:
+        receipts = importlib.import_module("cleanup_receipt")
+        results_dir.mkdir(parents=True, exist_ok=True)
+        checks = {
+            "disk_reset": receipts.disk_is_fresh(VM_DISK, GOLDEN_IMAGE, used_disk),
+            "guest_restarted": virsh(["domstate", VM_DOMAIN]) == "running",
+        }
+        # This route's request carries no run, so the job alone names it.
+        receipts.write(results_dir, job, "", 0, checks)
+        log.info(f"Clean-up checked: {checks}")
+    except Exception:
+        log.error("no clean-up receipt written", exc_info=True)
 
 
 def winrm_run(ps_command: str, timeout: int = 60) -> dict:
@@ -458,10 +489,12 @@ def detonate(sample_path: Path, results_dir: Path):
         row["completed_at"] = datetime.now(UTC).isoformat()
         row["duration_seconds"] = (datetime.now(UTC) - started_at).total_seconds()
         log.info("Resetting VM to golden image (cleanup)...")
+        used_disk = hold_disk()
         try:
             revert_to_golden()
         except Exception as e:
             log.error(f"VM revert failed: {e}")
+        write_cleanup_receipt(results_dir, job, used_disk)
 
     results_dir.mkdir(parents=True, exist_ok=True)
     result_path = results_dir / f"{job}.json"

@@ -76,6 +76,7 @@ Env vars:
 
 import argparse
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -92,6 +93,9 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parent)
 )  # winsbx.py sits next to this file, also when imported by path
 import winsbx  # noqa: E402
+
+# Shared by the runners of all routes, in the repository and as installed.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
 
 # libguestfs's libvirt backend runs its appliance as qemu and cannot open the
 # golden image's backing chain from every directory on EL (#4227); the runner
@@ -1768,6 +1772,38 @@ def select_image(image: str):
     REGISTRY_BASELINE_DIR = GOLDEN_IMAGE.with_suffix(GOLDEN_IMAGE.suffix + ".registry-baseline")
 
 
+def write_cleanup_receipt(job: str, options: dict, used_disk) -> None:
+    """APIARY#4697: whether the reset worked, by what it left behind. The result
+    was written before the reset, so it cannot say."""
+    try:
+        receipts = importlib.import_module("cleanup_receipt")
+        state = subprocess.run(
+            [VIRSH_PATH, "--connect", LIBVIRT_URI, "domstate", VM_DOMAIN],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        ).stdout.strip()
+        checks = {
+            "guest_off": state == "shut off",
+            "disk_reset": receipts.disk_is_fresh(VM_DISK, GOLDEN_IMAGE, used_disk),
+        }
+        receipts.write(
+            ARTIFACT_DIR, job, options.get("run_id", ""), options.get("attempt", 0), checks
+        )
+        log.info(f"Clean-up checked: {checks}")
+    except Exception:
+        log.error("no clean-up receipt written", exc_info=True)
+
+
+def hold_disk():
+    """Runs just before the reset, so nothing here may stop that."""
+    try:
+        return importlib.import_module("cleanup_receipt").hold_disk(VM_DISK)
+    except Exception:
+        log.error("cannot look at the used disk", exc_info=True)
+        return False
+
+
 def reset_overlay():
     """Destroy the domain and replace its overlay with a fresh, empty one."""
     subprocess.run(
@@ -2192,6 +2228,7 @@ def detonate_inguest(
             "recording": recording_facts,
             "route": target.get("route") or "windows-sandbox",
             "run_id": options.get("run_id", ""),
+            "attempt": options.get("attempt", 0),
             "target": {"kind": "url", "url": target["url"], "mode": target["mode"]}
             if url_run
             else {"kind": "file"},
@@ -2641,6 +2678,7 @@ def failure_extra(options: dict) -> dict:
     return {
         "route": target.get("route") or "windows-sandbox",
         "run_id": options.get("run_id", ""),
+        "attempt": options.get("attempt", 0),
         "target": {"kind": "url", "url": target.get("url", ""), "mode": target.get("mode", "")}
         if url_run
         else {"kind": "file"},
@@ -2734,6 +2772,7 @@ def detonate(
         # The guest ran untrusted code: always throw the overlay away. The
         # domain stays off (#4227: no idle boot between runs).
         log.info("Resetting VM to golden image (cleanup)...")
+        used_disk = None if probe else hold_disk()
         try:
             if LEGACY_WINRM_MODE:
                 revert_to_golden(start=False)
@@ -2741,6 +2780,8 @@ def detonate(
                 reset_overlay()
         except Exception as e:
             log.error(f"VM revert failed: {e}")
+        if not probe:
+            write_cleanup_receipt(job, options, used_disk)
 
     if failed is not None:
         raise failed

@@ -88,7 +88,12 @@ class FailureExtraTest(unittest.TestCase):
         extra = MODULE.failure_extra({"run_id": "run_d296fcb1", "target": {"kind": "file"}})
         self.assertEqual(
             extra,
-            {"route": "windows-sandbox", "run_id": "run_d296fcb1", "target": {"kind": "file"}},
+            {
+                "route": "windows-sandbox",
+                "run_id": "run_d296fcb1",
+                "attempt": 0,
+                "target": {"kind": "file"},
+            },
         )
 
     def test_a_browser_check_url_run_keeps_its_route_and_target(self):
@@ -126,6 +131,7 @@ class FailedStartResultTest(unittest.TestCase):
                 stack.enter_context(patch.object(MODULE, "LEGACY_WINRM_MODE", False))
                 stack.enter_context(patch.object(MODULE, "ARTIFACT_DIR", results))
                 stack.enter_context(patch.object(MODULE, "WORK_DIR", root / "runs"))
+                stack.enter_context(patch.object(MODULE, "VM_DISK", root / "vm.qcow2"))
                 stack.enter_context(patch.object(MODULE, "select_image"))
                 stack.enter_context(patch.object(MODULE, "reset_overlay"))
                 stack.enter_context(patch.object(MODULE, "detonate_inguest", side_effect=failure))

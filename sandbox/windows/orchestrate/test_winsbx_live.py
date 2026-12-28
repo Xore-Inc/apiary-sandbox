@@ -37,16 +37,22 @@ class LiveOptionTests(unittest.TestCase):
         }
         self.assertEqual(
             winsbx.parse_marker_meta(json.dumps(body)),
-            {"run_id": "run_0123abcd", "recording_expires_at": "2027-01-01T00:00:00Z"},
+            {
+                "run_id": "run_0123abcd",
+                "attempt": 0,
+                "recording_expires_at": "2027-01-01T00:00:00Z",
+            },
         )
 
     def test_marker_meta_rejects_junk(self):
         body = {"run_id": "../../etc", "recording_expires_at": "tomorrow"}
         self.assertEqual(
-            winsbx.parse_marker_meta(json.dumps(body)), {"run_id": "", "recording_expires_at": ""}
+            winsbx.parse_marker_meta(json.dumps(body)),
+            {"run_id": "", "attempt": 0, "recording_expires_at": ""},
         )
         self.assertEqual(
-            winsbx.parse_marker_meta("not json"), {"run_id": "", "recording_expires_at": ""}
+            winsbx.parse_marker_meta("not json"),
+            {"run_id": "", "attempt": 0, "recording_expires_at": ""},
         )
 
     def test_live_modules_found_in_the_repo(self):
