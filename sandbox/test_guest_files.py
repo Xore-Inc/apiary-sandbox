@@ -394,6 +394,7 @@ class Read(Folder):
         with (
             self.from_disk(),
             patch.multiple(winsbx, MAX_LOG_FILE=50, MAX_LOG_TOTAL=100, MAX_SYSMON_EXPORT=80),
+            patch.object(run_sample, "VM_DISK", self.root / "disk"),
         ):
             run_sample.collect_artifacts_offline(self.result)
         self.assertEqual((self.root / "asked").read_text(), "/Analysis/Logs\n")
@@ -404,7 +405,11 @@ class Read(Folder):
         cut = windows_export.merge_cut({}, self.result)["evidence_cut"]
         self.assertEqual(len(cut), 3)
         self.assertEqual(cut[0], "guest.pcap: byte limit")
-        with self.from_disk(1), self.assertRaises(RuntimeError):
+        with (
+            self.from_disk(1),
+            patch.object(run_sample, "VM_DISK", self.root / "disk"),
+            self.assertRaises(RuntimeError),
+        ):
             run_sample.collect_artifacts_offline(self.result)
 
     def test_the_browsers_downloads_come_within_their_limits(self):
