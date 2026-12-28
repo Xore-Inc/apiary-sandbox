@@ -1793,6 +1793,10 @@ def write_cleanup_receipt(job: str, options: dict, used_disk) -> None:
         log.info(f"Clean-up checked: {checks}")
     except Exception:
         log.error("no clean-up receipt written", exc_info=True)
+    finally:
+        # An open handle keeps the blocks of the deleted disk in use.
+        if used_disk:
+            used_disk.close()
 
 
 def hold_disk():

@@ -187,6 +187,10 @@ def write_cleanup_receipt(results_dir: Path, job: str, used_disk) -> None:
         log.info(f"Clean-up checked: {checks}")
     except Exception:
         log.error("no clean-up receipt written", exc_info=True)
+    finally:
+        # An open handle keeps the blocks of the deleted disk in use.
+        if used_disk:
+            used_disk.close()
 
 
 def winrm_run(ps_command: str, timeout: int = 60) -> dict:

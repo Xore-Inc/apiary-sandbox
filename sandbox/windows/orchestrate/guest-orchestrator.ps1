@@ -796,7 +796,12 @@ TryStep "startdir_files" {
     New-Item -ItemType Directory -Force -Path "$logs\startdir" | Out-Null
     Get-ChildItem -LiteralPath @($dir, $workDir | Select-Object -Unique) -File -Force -ErrorAction SilentlyContinue |
         Where-Object { -not $before.ContainsKey($_.FullName) -and $_.Extension -in ".log", ".txt", ".csv", ".json" -and $_.Length -le 1MB } |
-        Select-Object -First 20 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$logs\startdir\" -Force }
+        Select-Object -First 20 | ForEach-Object {
+            # Two folders, one name: both are kept.
+            $to = "$logs\startdir\$($_.Name)"
+            if (Test-Path -LiteralPath $to) { $to = "$logs\startdir\working-directory-$($_.Name)" }
+            Copy-Item -LiteralPath $_.FullName -Destination $to
+        }
 }
 TryStep "tls_key_log" {
     if (Test-Path -LiteralPath $keylog) {
