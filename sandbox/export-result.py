@@ -975,10 +975,13 @@ def main():
     techniques = []
     technique_ids = set()
 
-    def technique(identifier, name, evidence):
+    # basis: "observed" happened while the sample ran; "inferred" is read off
+    # the file itself (its imports), with nothing seen happening (APIARY#4711).
+    def technique(identifier, name, evidence, basis="observed"):
         if identifier not in technique_ids:
             technique_ids.add(identifier)
-            techniques.append({"id": identifier, "name": name, "evidence": evidence[:256]})
+            entry = {"id": identifier, "name": name, "evidence": evidence[:256], "basis": basis}
+            techniques.append(entry)
 
     changed_text = "\n".join(changed).lower()
     if "authorized_keys" in changed_text:
@@ -999,17 +1002,19 @@ def main():
         technique("T1070.004", "File Deletion", "unlink-family syscall observed")
     suspicious_imports = windows.get("suspicious_imports", {}) if windows else {}
     if suspicious_imports.get("process injection"):
-        technique("T1055", "Process Injection", "PE imports process-injection APIs")
+        technique("T1055", "Process Injection", "PE imports process-injection APIs", "inferred")
     if suspicious_imports.get("process execution"):
-        technique("T1106", "Native API", "PE imports process-execution APIs")
+        technique("T1106", "Native API", "PE imports process-execution APIs", "inferred")
     if suspicious_imports.get("network transfer"):
-        technique("T1105", "Ingress Tool Transfer", "PE imports network-transfer APIs")
+        technique("T1105", "Ingress Tool Transfer", "PE imports network-transfer APIs", "inferred")
     if suspicious_imports.get("registry modification"):
-        technique("T1112", "Modify Registry", "PE imports registry-modification APIs")
+        technique("T1112", "Modify Registry", "PE imports registry-modification APIs", "inferred")
     if suspicious_imports.get("credential access"):
-        technique("T1003", "OS Credential Dumping", "PE imports credential-access APIs")
+        technique("T1003", "OS Credential Dumping", "PE imports credential-access APIs", "inferred")
     if suspicious_imports.get("anti-analysis"):
-        technique("T1497", "Virtualization/Sandbox Evasion", "PE imports anti-analysis APIs")
+        technique(
+            "T1497", "Virtualization/Sandbox Evasion", "PE imports anti-analysis APIs", "inferred"
+        )
 
     risk_score = 5
     risk_score += min(20, len(changed) // 5)

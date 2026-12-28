@@ -209,7 +209,9 @@ def build_result(out_dir: Path) -> dict:
     def technique(identifier, name, evidence):
         if identifier not in technique_ids:
             technique_ids.add(identifier)
-            techniques.append({"id": identifier, "name": name, "evidence": evidence[:256]})
+            # APIARY#4711: every rule here reads what the run changed or sent.
+            entry = {"id": identifier, "name": name, "evidence": evidence[:256]}
+            techniques.append({**entry, "basis": "observed"})
 
     if any("added" in ln.lower() or "<" in ln or ">" in ln for ln in autoruns_diff):
         technique("T1547", "Boot or Logon Autostart Execution", "autoruns diff shows a change")
@@ -530,6 +532,7 @@ def merge_extra(result: dict, out_dir: Path) -> dict:
                     "id": t["id"][:16],
                     "name": str(t.get("name", ""))[:128],
                     "evidence": str(t.get("evidence", ""))[:256],
+                    "basis": str(t.get("basis", ""))[:16],
                 }
             )
     # The score's persistence step (as build_result's T1547/T1543.003) for persistence the sample's tree set up.
