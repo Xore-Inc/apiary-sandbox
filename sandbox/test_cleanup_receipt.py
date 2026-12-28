@@ -80,6 +80,24 @@ class ReceiptTest(Bench):
         self.assertEqual(got["checks"], {"guest_removed": True})
         self.assertEqual([p.name for p in self.export.iterdir()], ["linux-1-a.cleanup"])
 
+    def test_a_receipt_that_cannot_be_placed_leaves_nothing(self):
+        (self.export / "linux-1-a.cleanup").mkdir()
+        with self.assertRaises(OSError):
+            receipts.write(self.export, "linux-1-a", "", 0, {"a": True})
+        self.assertEqual([p.name for p in self.export.iterdir()], ["linux-1-a.cleanup"])
+
+    def test_only_the_backend_may_read_it_and_setfacl_may_hang(self):
+        asked = []
+
+        def run(command, **options):
+            asked.append((command[:-1], options["timeout"]))
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+
+        with patch.object(receipts.subprocess, "run", run):
+            path = receipts.write(self.export, "linux-1-a", "", 0, {"a": True})
+        self.assertEqual(asked, [(["setfacl", "-m", "u:65534:r"], 30)])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
     def test_no_odd_job_or_check(self):
         for job, checks in (("../x", {"a": True}), ("linux-1", {}), ("linux-1", {"A b": True})):
             with self.assertRaises(ValueError):
@@ -150,6 +168,17 @@ class WindowsTest(Bench):
 
         with patch.object(windows, "reset_overlay", onto_another_image):
             self.assertFalse(self.reset_and_check()["disk_reset"])
+
+    def test_the_used_disk_is_let_go_when_no_receipt_is_written(self):
+        for module, more in (
+            (windows, ("windows-1-a", {})),
+            (ghosts, (self.export, "windows-1-a")),
+        ):
+            with self.subTest(module.__name__):
+                used = module.hold_disk()
+                with patch.object(receipts, "disk_is_fresh", side_effect=RuntimeError):
+                    module.write_cleanup_receipt(*more, used)
+                self.assertTrue(used.closed)
 
     def test_a_ghosts_guest_that_did_not_come_back(self):
         ghosts.write_cleanup_receipt(self.export, "windows-ghosts-1-a", ghosts.hold_disk())
