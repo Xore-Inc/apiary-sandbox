@@ -28,3 +28,7 @@ Python 3.15, with `pytest` and `pyyaml`. Linting, formatting and the public-repo
 checks come from the shared workflows of apiary-build.
 `.github/workflows/ci.yml` lists every command. Checks that need KVM (network
 mode gates, guest isolation, golden images) run on the host, not in CI.
+
+## Bugs, ideas and questions
+
+Read [how to open an issue](https://github.com/Xore-Inc/.github/blob/main/HOW-TO-OPEN-AN-ISSUE.md) first. Only the team opens pull requests.
