@@ -122,6 +122,8 @@ run_config=/etc/honeypot-sandbox-run.json
 has_run_config=false
 window=120
 start_location=home
+start_subfolder=
+working_directory=
 change_extension=false
 hide_source=false
 elevate=false
@@ -139,6 +141,8 @@ if [[ -r $run_config ]] && jq -e '.version == 1' "$run_config" >/dev/null 2>&1; 
   # a lower cap here silently turned the gate's 300 s window into 120 s.
   [[ $window =~ ^[0-9]+$ ]] && ((window >= 30 && window <= 360)) || window=120
   start_location=$(jq -r '.start_location // "home"' "$run_config")
+  start_subfolder=$(jq -r '.start_subfolder // ""' "$run_config")
+  working_directory=$(jq -r '.working_directory // ""' "$run_config")
   change_extension=$(jq -r '.change_extension // false' "$run_config")
   hide_source=$(jq -r '.hide_source // false' "$run_config")
   elevate=$(jq -r '.elevate // false' "$run_config")
@@ -195,6 +199,39 @@ if [[ $kind == pe-exe || $kind == pe-dll ]]; then
   timeout 30s osslsigncode verify -in "$sample" >"$result/authenticode.txt" 2>&1 || true
 fi
 
+# #4673: the guest's folders by the names a run knows them by.
+guest_folder() {
+  case $1 in
+    desktop) printf '%s' "$sbx_home/Desktop" ;;
+    downloads) printf '%s' "$sbx_home/Downloads" ;;
+    appdata) printf '%s' "$sbx_home/.config" ;;
+    temp) printf /tmp ;;
+    system) printf /usr/local/bin ;;
+    root) printf / ;;
+    *) printf '%s' "$sbx_home" ;;
+  esac
+}
+
+# Makes FOLDER below ROOT one part at a time and prints the path. A part that
+# climbs, is a link or is no folder fails. Nothing else runs in the guest yet.
+make_inside() (
+  root=$1 path=$1
+  [[ -d $root && ! -L $root ]] || exit 1
+  IFS=/
+  set -f
+  for part in $2; do
+    [[ -n $part && $part != . && $part != .. ]] || exit 1
+    path=$path/$part
+    [[ ! -L $path ]] || exit 1
+    if [[ ! -e $path ]]; then
+      { mkdir -- "$path" && chown "$sbx_uid:$sbx_uid" "$path"; } || exit 1
+    fi
+    [[ -d $path ]] || exit 1
+  done
+  [[ $(realpath -e -- "$path") == "$(realpath -e -- "$root")/$2" ]] || exit 1
+  printf '%s' "$path"
+)
+
 # #4102: where the sample runs from, and the name it runs under.
 run_dir=/opt/honeypot/input
 run_uid=$sbx_uid
@@ -202,6 +239,7 @@ run_user=$sbx_user
 run_home=$sbx_home
 sample_name=$(basename "$sample")
 extension_changed=false
+layout_error=
 # #4182: a document the desktop opens in LibreOffice needs its own extension
 # (the classifier names it from the package's parts).
 doc_ext=$(jq -r '.extension // ""' "$result/classification.json" 2>/dev/null || true)
@@ -215,16 +253,7 @@ if $desktop && [[ $kind == odf || $kind == ooxml ]] && ! $has_run_config; then
   cd "$run_dir" || true
 fi
 if $has_run_config && [[ $target_kind != url ]]; then
-  case $start_location in
-    home) start_dir=$sbx_home ;;
-    desktop) start_dir=$sbx_home/Desktop ;;
-    downloads) start_dir=$sbx_home/Downloads ;;
-    appdata) start_dir=$sbx_home/.config ;;
-    temp) start_dir=/tmp ;;
-    system) start_dir=/usr/local/bin ;;
-    root) start_dir=/ ;;
-    *) start_dir=$sbx_home ;;
-  esac
+  start_dir=$(guest_folder "$start_location")
   case $kind in
     elf-exe) ext=.elf ;;
     shell) ext=.sh ;;
@@ -263,16 +292,45 @@ if $has_run_config && [[ $target_kind != url ]]; then
     mkdir -p "$start_dir"
     chown "$sbx_uid:$sbx_uid" "$start_dir"
   fi
-  run_dir=$start_dir
-  # The copy is the sample the run executes. The original stays where the
-  # host put it, root-only.
-  if [[ $elevate == true ]]; then
-    install -m 0500 -o 0 -g 0 "$sample" "$run_dir/$sample_name"
-  else
-    install -m 0500 -o "$sbx_uid" -g "$sbx_uid" "$sample" "$run_dir/$sample_name"
+  # #4673: a folder of the analyst's below the start location, and a working
+  # directory out of the user's folders. When either cannot be had, the run
+  # fails and nothing is started somewhere else instead.
+  if [[ -n $start_subfolder ]]; then
+    if inside=$(make_inside "$start_dir" "$start_subfolder"); then
+      start_dir=$inside
+      [[ ! -e $start_dir/$sample_name && ! -L $start_dir/$sample_name ]] ||
+        layout_error="a file of the sample's name is already in the subfolder"
+    else
+      layout_error="the subfolder could not be made: part of it is a link or not a folder"
+    fi
   fi
-  sample="$run_dir/$sample_name"
-  cd "$run_dir" || true
+  work_dir=
+  if [[ -n $working_directory ]]; then
+    case $working_directory in
+      home | desktop | downloads | appdata | temp) work_dir=$(guest_folder "$working_directory") ;;
+      *) layout_error="unknown working directory" ;;
+    esac
+    if [[ -n $work_dir ]]; then
+      [[ -e $work_dir ]] || { mkdir -p -- "$work_dir" && chown "$sbx_uid:$sbx_uid" "$work_dir"; }
+      [[ -d $work_dir && ! -L $work_dir ]] || layout_error="the working directory is a link or not a folder"
+    fi
+  fi
+  if [[ -z $layout_error ]]; then
+    run_dir=$start_dir
+    # The copy is the sample the run executes. The original stays where the
+    # host put it, root-only.
+    if [[ $elevate == true ]]; then
+      install -m 0500 -o 0 -g 0 "$sample" "$run_dir/$sample_name"
+    else
+      install -m 0500 -o "$sbx_uid" -g "$sbx_uid" "$sample" "$run_dir/$sample_name"
+    fi
+    sample="$run_dir/$sample_name"
+    if [[ -z $work_dir ]]; then
+      cd "$run_dir" || true
+    else
+      cd "$work_dir" || layout_error="the working directory cannot be entered"
+    fi
+  fi
 fi
 
 # #4102: the command line as argv, split the way the host validated it (shlex,
@@ -408,7 +466,17 @@ case "$kind" in
   *) printf 'static-unsupported-type\n' >"$result/execution-mode.txt" ;;
 esac
 
+# #4673: see above. export-result.py fails the run with this reason.
+if [[ -n ${layout_error:-} ]]; then
+  printf '%s\n' "$layout_error" >"$result/layout-error.txt"
+  printf 'placement-refused\n' >"$result/execution-mode.txt"
+  runner=()
+fi
+
+started_in=
 if ((${#runner[@]})); then
+  # #4673: where the sample is started, as the kernel has it.
+  started_in=$(pwd -P)
   # argv is empty unless a run's command line was set above; the defaults keep
   # this tail valid under set -u when it is driven on its own.
   runner+=(${argv[@]+"${argv[@]}"})
@@ -531,7 +599,11 @@ pcap_pid=
 date -u +%FT%TZ >"$result/finished-at.txt"
 # #4102: what the guest did with the options, for the run record and the report.
 if ${has_run_config:-false}; then
+  if [[ -n ${layout_error:-} ]]; then
+    run_dir=unknown sample=unknown
+  fi
   jq -n --argjson window "$window" --arg start_dir "$run_dir" --arg sample_path "$sample" \
+    --arg working_dir "${started_in:-unknown}" \
     --arg sample_name "$sample_name" --argjson argv "$argv_json" \
     --argjson uid "$run_uid" --arg user "$run_user" --argjson elevate "$([[ $run_uid == 0 ]] && echo true || echo false)" \
     --argjson extension_changed "$extension_changed" --arg locale "$locale" \
@@ -539,7 +611,7 @@ if ${has_run_config:-false}; then
     --arg interactivity "${interactivity:-default}" --arg control_mode "${control_mode:-}" \
     --arg target_kind "${target_kind:-file}" --arg browser "${target_browser:-}" --arg desktop_user "$(${desktop:-false} && printf %s "${sbx_user:-sandbox}")" \
     --argjson interaction "$(jq -c . "$result/interaction-summary.json" 2>/dev/null || printf null)" \
-    '{version: 1, applied: {target: $target_kind, browser: (if $target_kind == "url" then $browser else "" end), desktop_user: $desktop_user, control_mode: $control_mode, interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path,
+    '{version: 1, applied: {target: $target_kind, browser: (if $target_kind == "url" then $browser else "" end), desktop_user: $desktop_user, control_mode: $control_mode, interactivity: $interactivity, interaction: $interaction, window_seconds: $window, start_dir: $start_dir, sample_path: $sample_path, working_dir: $working_dir,
       sample_name: $sample_name, command_line_argv: $argv, uid: $uid, user: $user, elevate: $elevate,
       extension_changed: $extension_changed, locale: $locale, started_at: $started, finished_at: $finished}}' \
     >"$result/applied-run-options.json" || true

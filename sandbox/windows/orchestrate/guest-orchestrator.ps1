@@ -61,6 +61,35 @@ function Step($msg) {
 function TryStep($name, [scriptblock]$body) {
     try { & $body; Step "$name : OK" } catch { Step "$name : FAILED -- $($_.Exception.Message)" }
 }
+# #4673: where a run may put its sample and start it.
+function Get-StartFolder($id) {
+    switch ($id) {
+        "desktop"   { [Environment]::GetFolderPath("Desktop") }
+        "user_home" { $env:USERPROFILE }
+        "appdata"   { $env:APPDATA }
+        "temp"      { $env:TEMP }
+        "windows"   { $env:WINDIR }
+        "root"      { "$env:SystemDrive\" }
+        default     { Join-Path $env:USERPROFILE "Downloads" }
+    }
+}
+function Assert-PlainFolder($path) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$path is a link" }
+    if (-not $item.PSIsContainer) { throw "$path is not a folder" }
+}
+# Makes $folder below $root one part at a time and follows no link on the way.
+function Join-Inside($root, $folder) {
+    Assert-PlainFolder $root
+    $path = $root
+    foreach ($part in ($folder -split '[\\/]')) {
+        if (-not $part -or $part -eq "." -or $part -eq ".." -or $part.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0) { throw "'$part' is not a folder name" }
+        $path = Join-Path $path $part
+        if (-not (Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue)) { New-Item -ItemType Directory -Path $path -ErrorAction Stop | Out-Null }
+        Assert-PlainFolder $path
+    }
+    $path
+}
 function Snapshot($tag) {
     TryStep "processes_$tag" {
         Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine,
@@ -165,6 +194,7 @@ $profileDir = $env:USERPROFILE
 $keylog = if ($resume -and $resume.keylog) { [string]$resume.keylog } else { Join-Path $env:TEMP ("~DF" + [guid]::NewGuid().ToString("N").Substring(0, 12).ToUpper() + ".tmp") }
 if ($resume) {
     $dir = [string]$resume.dir
+    $workDir = if ($resume.work_dir) { [string]$resume.work_dir } else { $dir }
     $target = [string]$resume.target
     $runName = Split-Path -Leaf $target
     $before = @{}
@@ -173,17 +203,31 @@ if ($resume) {
     Snapshot "boot$boot"
 } else {
 $location = if ($job.start_location) { [string]$job.start_location } else { "downloads" }
-switch ($location) {
-    "desktop"   { $dir = [Environment]::GetFolderPath("Desktop") }
-    "user_home" { $dir = $profileDir }
-    "appdata"   { $dir = $env:APPDATA }
-    "temp"      { $dir = $env:TEMP }
-    "windows"   { $dir = $env:WINDIR }
-    "root"      { $dir = "$env:SystemDrive\" }
-    default     { $dir = Join-Path $profileDir "Downloads" }
-}
+$dir = Get-StartFolder $location
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $runName = if ($job.run_name) { [string]$job.run_name } else { [string]$job.sample_filename }
+# #4673: a requested place that cannot be had ends the run here; nothing is
+# started somewhere else instead.
+$workDir = ""
+try {
+    if ($job.start_subfolder) {
+        $dir = Join-Inside $dir ([string]$job.start_subfolder)
+        if (Get-Item -LiteralPath (Join-Path $dir $runName) -Force -ErrorAction SilentlyContinue) { throw "a file named $runName is already in that folder" }
+    }
+    if ($job.working_directory) {
+        $wanted = [string]$job.working_directory
+        if ($wanted -notin "user_home", "desktop", "downloads", "appdata", "temp") { throw "unknown working directory $wanted" }
+        $workDir = Get-StartFolder $wanted
+        New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+        Assert-PlainFolder $workDir
+    }
+} catch {
+    Step "placement : REFUSED -- $($_.Exception.Message)"
+    Step "DONE"
+    Stop-Computer -Force
+    exit 0
+}
+if (-not $workDir) { $workDir = $dir }
 $target = Join-Path $dir $runName
 Copy-Item -LiteralPath $inbox -Destination $target -Force
 # Downloaded files carry the Mark of the Web; a sample in Downloads without it looks staged.
@@ -195,7 +239,7 @@ Step "sample_placed $target"
 # What existed in the start directory before the run (files the sample drops
 # there, such as an anti-VM tool's log, are collected afterwards).
 $before = @{}
-Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.Name] = $true }
+Get-ChildItem -LiteralPath @($dir, $workDir | Select-Object -Unique) -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $before[$_.FullName] = $true }
 
 # A downloaded file keeps its Mark of the Web (samples read it), but the
 # attachment manager does not stop the run with its "publisher could not be
@@ -657,8 +701,8 @@ try {
         # Inherited by the sample from this process only, and cleared right after.
         $env:SSLKEYLOGFILE = $keylog
         try {
-            if ($file) { $p = Start-Process -FilePath $file -ArgumentList $argLine -WorkingDirectory $dir -PassThru }
-            else { $p = Start-Process -FilePath $target -WorkingDirectory $dir -PassThru }
+            if ($file) { $p = Start-Process -FilePath $file -ArgumentList $argLine -WorkingDirectory $workDir -PassThru }
+            else { $p = Start-Process -FilePath $target -WorkingDirectory $workDir -PassThru }
         } finally { Remove-Item Env:SSLKEYLOGFILE -ErrorAction SilentlyContinue }
         if ($p) { $launchedPid = $p.Id }
     } else {
@@ -666,7 +710,7 @@ try {
         # (an Explorer started from this elevated task would run it elevated).
         # Documents and other non-executables open through their association.
         if (-not $file) { $file = "$env:WINDIR\System32\cmd.exe"; $argLine = "/c start `"`" " + (Quote $target) }
-        $action = if ($argLine) { New-ScheduledTaskAction -Execute $file -Argument $argLine -WorkingDirectory $dir } else { New-ScheduledTaskAction -Execute $file -WorkingDirectory $dir }
+        $action = if ($argLine) { New-ScheduledTaskAction -Execute $file -Argument $argLine -WorkingDirectory $workDir } else { New-ScheduledTaskAction -Execute $file -WorkingDirectory $workDir }
         $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName "OneDrive Standalone Update Task-S-1-5-21" -Action $action -Principal $principal -Force | Out-Null
         # The task's environment is built from the user's registry when it
@@ -698,7 +742,7 @@ function Invoke-Reboot {
     Add-Content "$logs\interaction.log" "$(Get-Date -Format o) rebooted the guest (automation profile; boot $boot -> $($boot + 1))"
     if ($human) { Stop-Process -Id $human.Id -Force -ErrorAction SilentlyContinue }
     Snapshot "boot$boot"
-    @{ boot = $boot + 1; started = $started.ToString("o"); dir = $dir; target = $target; before = @($before.Keys); keylog = $keylog; rebooted_at = (Get-Date).ToString("o") } |
+    @{ boot = $boot + 1; started = $started.ToString("o"); dir = $dir; work_dir = $workDir; target = $target; before = @($before.Keys); keylog = $keylog; rebooted_at = (Get-Date).ToString("o") } |
         ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $resumePath -Encoding UTF8
     Restart-Computer -Force
     exit 0
@@ -750,8 +794,8 @@ TryStep "autoruns_after" {
 TryStep "services_diff" { Compare-Object (Get-Content "$logs\services_before.csv") (Get-Content "$logs\services_after.csv") | Out-File "$logs\services_diff.txt" -Encoding UTF8 }
 TryStep "startdir_files" {
     New-Item -ItemType Directory -Force -Path "$logs\startdir" | Out-Null
-    Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { -not $before.ContainsKey($_.Name) -and $_.Extension -in ".log", ".txt", ".csv", ".json" -and $_.Length -le 1MB } |
+    Get-ChildItem -LiteralPath @($dir, $workDir | Select-Object -Unique) -File -Force -ErrorAction SilentlyContinue |
+        Where-Object { -not $before.ContainsKey($_.FullName) -and $_.Extension -in ".log", ".txt", ".csv", ".json" -and $_.Length -le 1MB } |
         Select-Object -First 20 | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination "$logs\startdir\" -Force }
 }
 TryStep "tls_key_log" {
