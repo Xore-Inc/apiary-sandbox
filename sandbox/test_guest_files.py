@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "windows/orchestrate")]
 import export_result as windows_export  # noqa: E402
 import guest_files  # noqa: E402
+import run_sample  # noqa: E402
 import winsbx  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("linux_export", HERE / "export-result.py")
@@ -310,6 +311,120 @@ class Read(Folder):
                 self.assertEqual(kept, {above: 100})
                 files = self.bundle(export, {at: 100, above: 100})
                 self.assertNotIn("shortened.json", files)
+
+    def from_disk(self, code: int = 0):
+        """guest_files.from_disk with this folder in place of a guest's."""
+        tool = self.root / "bin/virt-tar-out"
+        tool.parent.mkdir(exist_ok=True)
+        tool.write_text(
+            f'#!/bin/sh\necho "$4" >>{self.root}/asked\ncat {self.root}/tar\nexit {code}\n'
+        )
+        tool.chmod(0o755)
+        (self.root / "tar").write_bytes(self.stream().read())
+        return patch.dict(os.environ, PATH=f"{tool.parent}:{os.environ['PATH']}")
+
+    def test_a_tree_of_any_names_holds_plain_files_within_the_limits_only(self):
+        (self.guest / "sub/more").mkdir(parents=True)
+        (self.guest / "sub/more/x.log").write_text("x")
+        (self.guest / "big").write_bytes(b"b" * 100)
+        (self.guest / "link").symlink_to(self.secret)
+        (self.guest / "folder-link").symlink_to(self.root)
+        os.mkfifo(self.guest / "pipe")
+        asked = []
+
+        def keep(parts, size):
+            asked.append((parts, size))
+            return size < 100
+
+        with self.from_disk():
+            record, good = guest_files.from_disk(
+                Path("d"), "/x", lambda s: guest_files.take_tree(s, self.result, keep)
+            )
+        self.assertTrue(good)
+        self.assertEqual(record["left_out"], {"not a plain file": 3, "not wanted or too large": 1})
+        self.assertEqual(sorted(asked), [(("big",), 100), (("sub", "more", "x.log"), 1)])
+        left = [p.relative_to(self.result).as_posix() for p in self.result.rglob("*")]
+        self.assertEqual(sorted(left), ["sub", "sub/more", "sub/more/x.log"])
+
+    def test_names_in_a_tree_cannot_leave_the_folder(self):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as tar:
+            for name in ("../a", "/b", "c/../../d", "e", "e", "e/f", "/".join("g" * 20)):
+                tar.addfile(tarfile.TarInfo(name), io.BytesIO())
+        out.seek(0)
+        record = guest_files.take_tree(out, self.result, lambda parts, size: True)
+        self.assertEqual(record["left_out"], {"unusable name": 3, "a second file of this name": 2})
+        self.assertEqual(sorted(os.listdir(self.root)), ["guest", "host-file", "result"])
+        self.assertEqual(sorted(os.listdir(self.result)), ["b", "e"])
+
+    def test_a_path_too_long_for_the_host_is_left_out(self):
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            for name in ("/".join(["n" * 255] * 16), "after"):
+                tar.addfile(tarfile.TarInfo(name), io.BytesIO())
+        out.seek(0)
+        record = guest_files.take_tree(out, self.result, lambda parts, size: True)
+        self.assertEqual((record["taken"], record["left_out"]), (1, {"unusable name": 1}))
+        self.assertTrue((self.result / "after").is_file())
+
+    def test_many_files_in_a_subfolder_leave_room_for_the_logs_on_top(self):
+        budget = winsbx.LogBudget()
+        many = sum(budget(("many", str(n)), 1) for n in range(winsbx.MAX_LOG_FILES + 5))
+        self.assertEqual(many, winsbx.MAX_LOG_FILES - 200)
+        top = sum(budget((f"{n}.evtx",), 1) for n in range(205))
+        self.assertEqual(top, 200)
+
+    def test_a_stream_without_end_stops(self):
+        for name in range(5):
+            (self.guest / str(name)).write_text("x")
+        with patch.object(guest_files, "MAX_ENTRIES", 3), self.from_disk(1):
+            record, good = guest_files.from_disk(
+                Path("d"), "/x", lambda s: guest_files.take_tree(s, self.result, lambda *_: True)
+            )
+        self.assertEqual((record["ended"], good), ("limit", True))
+        with self.from_disk(1):
+            self.assertFalse(guest_files.from_disk(Path("d"), "/x", lambda s: {"ended": ""})[1])
+
+    def test_the_windows_logs_come_within_their_limits_and_say_what_is_missing(self):
+        (self.guest / "orchestrator.log").write_text("log")
+        (self.guest / "sysmon.evtx").write_bytes(b"s" * 60)
+        (self.guest / "huge.log").write_bytes(b"h" * 60)
+        (self.guest / "link.log").symlink_to(self.secret)
+        winsbx.note_cut(self.result, ["guest.pcap: byte limit"])
+        with (
+            self.from_disk(),
+            patch.multiple(winsbx, MAX_LOG_FILE=50, MAX_LOG_TOTAL=100, MAX_SYSMON_EXPORT=80),
+        ):
+            run_sample.collect_artifacts_offline(self.result)
+        self.assertEqual((self.root / "asked").read_text(), "/Analysis/Logs\n")
+        self.assertEqual(
+            sorted(os.listdir(self.result)),
+            ["evidence-cut.json", "orchestrator.log", "sysmon.evtx"],
+        )
+        cut = windows_export.merge_cut({}, self.result)["evidence_cut"]
+        self.assertEqual(len(cut), 3)
+        self.assertEqual(cut[0], "guest.pcap: byte limit")
+        with self.from_disk(1), self.assertRaises(RuntimeError):
+            run_sample.collect_artifacts_offline(self.result)
+
+    def test_the_browsers_downloads_come_within_their_limits(self):
+        for name, size in (("a.exe", 10), ("b.exe", 60), ("not-asked.bin", 5)):
+            (self.guest / name).write_bytes(b"x" * size)
+        (self.guest / "c.exe").symlink_to(self.secret)
+        users = subprocess.CompletedProcess([], 0, "Public\ngina\n", "")
+        with (
+            self.from_disk(),
+            patch.object(winsbx, "RUN_DOWNLOADS_DIR", self.result),
+            patch.object(winsbx, "MAX_DOWNLOAD_FILE", 50),
+            patch.object(winsbx.subprocess, "run", return_value=users),
+        ):
+            found = winsbx.collect_downloads(Path("d"), "j", {"a.exe", "b.exe", "c.exe"})
+        self.assertEqual((self.root / "asked").read_text(), "/Users/gina/Downloads\n")
+        self.assertEqual(
+            sorted((f["name"], f["size"], f["kept"]) for f in found),
+            [("a.exe", 10, True), ("b.exe", 60, False)],
+        )
+        self.assertEqual(len(os.listdir(self.result)), 1)
 
     def test_the_windows_logs_never_become_host_files(self):
         (self.result / "network.pcap").write_text("host")
