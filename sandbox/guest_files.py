@@ -5,7 +5,8 @@ Whoever is root in a guest decides what lies in its result folder: links, pipes,
 files of any size, files named like the host's own. So the host
 
 * takes that folder as a stream and writes only what it knows, as plain files,
-  each up to a limit, and never over a file of its own (`take`), and
+  each up to a limit, and never over a file of its own (`take`; `take_tree` for a
+  folder of any names, into an empty folder), and
 * reads plain files only, and never more than it asked for (`read`).
 
     guest_files.py take --disk OVERLAY --result DIR
@@ -15,16 +16,19 @@ shortened, what was left out and why.
 """
 
 import argparse
+import errno
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 GUEST_DIR = "/var/lib/honeypot-result"
 RECORD = "guest-files.json"
@@ -50,6 +54,7 @@ MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 8 * 1024**3
 MAX_STREAM = 32 * 1024**3  # with what is left out
 MAX_ENTRIES = 50_000
+MAX_DEPTH = 16
 MAX_SECONDS = 300
 
 
@@ -151,11 +156,71 @@ def take(stream: BinaryIO, result: Path) -> dict:
     }
 
 
-def take_from_disk(disk: Path, result: Path) -> int:
+def take_tree(stream: BinaryIO, folder: Path, keep: Callable[[tuple[str, ...], int], bool]) -> dict:
+    """Writes the plain files of a tar stream below `folder`, which only we write to.
+    `keep` is asked for each before a byte of it is written: its path and its size."""
+    taken, seen, passed = 0, 0, 0
+    left_out: dict[str, int] = {}
+    ended = ""
+
+    def leave_out(why: str) -> None:
+        left_out[why] = left_out.get(why, 0) + 1
+
+    try:
+        with tarfile.open(fileobj=stream, mode="r|") as tar:
+            for member in tar:
+                tar.members = []  # else every header stays in memory
+                seen += 1
+                passed += member.size
+                if seen > MAX_ENTRIES or passed > MAX_STREAM:
+                    ended = "limit"
+                    break
+                if member.isdir():
+                    continue
+                if not member.isreg():
+                    leave_out("not a plain file")
+                    continue
+                parts = tuple(p for p in member.name.split("/") if p not in ("", "."))
+                if (
+                    not parts
+                    or len(parts) > MAX_DEPTH
+                    or any(p == ".." or "\0" in p or len(os.fsencode(p)) > 255 for p in parts)
+                ):
+                    leave_out("unusable name")
+                    continue
+                if not keep(parts, member.size):
+                    leave_out("not wanted or too large")
+                    continue
+                target = folder.joinpath(*parts)
+                try:
+                    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    out = open(target, "xb")
+                except (FileExistsError, NotADirectoryError):
+                    leave_out("a second file of this name")
+                    continue
+                except OSError as error:
+                    if error.errno != errno.ENAMETOOLONG:
+                        raise
+                    leave_out("unusable name")
+                    continue
+                with out:
+                    shutil.copyfileobj(tar.extractfile(member), out, 1 << 20)
+                taken += 1
+    except (tarfile.TarError, EOFError) as error:
+        ended = f"broken stream: {error}"[:200]
+    return {"taken": taken, "left_out": left_out, "ended": ended}
+
+
+def from_disk(
+    disk: Path, folder: str, use: Callable[[BinaryIO], dict], env: dict | None = None
+) -> tuple[dict[str, Any], bool]:
+    """What `use` makes of a guest's folder, read as a stream from its disk, and whether it
+    came through: stopped by us, what came until then counts; a copy that failed does not."""
     process = subprocess.Popen(
-        ["virt-tar-out", "--format=qcow2", "-a", str(disk), GUEST_DIR, "-"],
+        ["virt-tar-out", "--format=qcow2", "-a", str(disk), folder, "-"],
         stdout=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
+        env=env,
     )
     late = threading.Event()
 
@@ -167,7 +232,7 @@ def take_from_disk(disk: Path, result: Path) -> int:
     timer.start()
     try:
         with process.stdout as stream:
-            record = take(stream, result)
+            record = use(stream)
         if record["ended"]:
             process.kill()
         code = process.wait()
@@ -180,12 +245,17 @@ def take_from_disk(disk: Path, result: Path) -> int:
         record["ended"] = "time"
     elif code and not record["ended"]:
         record["ended"] = "the copy failed"
+    # Stopped by us, what came until then counts; a copy that failed by itself does not.
+    return record, record["ended"] in ("", "limit", "time")
+
+
+def take_from_disk(disk: Path, result: Path) -> int:
+    record, good = from_disk(disk, GUEST_DIR, lambda stream: take(stream, result))
     with os.fdopen(
         os.open(result / RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w"
     ) as out:
         json.dump(record, out)
-    # Stopped by us, what came until then counts; a copy that failed by itself does not.
-    return 0 if record["ended"] in ("", "limit", "time") else 1
+    return 0 if good else 1
 
 
 def main() -> int:

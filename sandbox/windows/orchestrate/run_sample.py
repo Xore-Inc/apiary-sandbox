@@ -120,7 +120,6 @@ GUESTFISH_PATH = os.environ.get("GUESTFISH_PATH", "/usr/bin/guestfish")
 VIRT_WIN_REG_PATH = os.environ.get("VIRT_WIN_REG_PATH", "/usr/bin/virt-win-reg")
 VIRT_LS_PATH = os.environ.get("VIRT_LS_PATH", "/usr/bin/virt-ls")
 VIRT_COPY_IN_PATH = os.environ.get("VIRT_COPY_IN_PATH", "/usr/bin/virt-copy-in")
-VIRT_COPY_OUT_PATH = os.environ.get("VIRT_COPY_OUT_PATH", "/usr/bin/virt-copy-out")
 LIBVIRT_URI = os.environ.get("LIBVIRT_URI", "qemu:///system")
 VM_DOMAIN = os.environ.get("VM_DOMAIN", "win11-sandbox")
 GOLDEN_IMAGE = Path(
@@ -1677,8 +1676,8 @@ def wait_for_domain_shutoff(obs_secs: int, buffer_secs: int) -> bool:
 
 
 def collect_artifacts_offline(out_dir: Path):
-    """virt-copy-out C:\\Analysis\\Logs back to the host, offline, once the
-    domain is off (cleanly or via the watchdog).
+    """Copy C:\\Analysis\\Logs back to the host, offline, once the domain is
+    off (cleanly or via the watchdog).
 
     Whole-directory copy rather than an explicit per-file allowlist (the
     legacy collect_artifacts()'s approach, one smbclient `get` per file):
@@ -1689,18 +1688,24 @@ def collect_artifacts_offline(out_dir: Path):
     diagnostic file along with anything else not anticipated in advance.
     """
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(
-            [VIRT_COPY_OUT_PATH, "-a", str(VM_DISK), "/Analysis/Logs", tmp],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=300,
+        # The folder is the guest's: it comes as a stream, and only plain files
+        # up to the limits of safe_copy_tree are written at all.
+        budget = winsbx.LogBudget()
+        record, good = winsbx.guest_files.from_disk(
+            VM_DISK,
+            "/Analysis/Logs",
+            lambda stream: winsbx.guest_files.take_tree(stream, Path(tmp), budget),
         )
-        copied = Path(tmp) / "Logs"
-        if copied.is_dir() and not copied.is_symlink():
-            # #3980: the tree is the guest's; never follow a link out of it.
-            stats = winsbx.safe_copy_tree(copied, out_dir)
-            log.info(f"guest logs copied without following links: {stats}")
+        if not good:
+            raise RuntimeError(f"the guest's logs could not be read off its disk: {record}")
+        # #3980: the tree is the guest's; never follow a link out of it.
+        stats = winsbx.safe_copy_tree(Path(tmp), out_dir)
+        log.info(f"guest logs copied without following links: {stats}, {record}")
+        cut = [f"guest logs: {n} left out ({why})" for why, n in record["left_out"].items()]
+        if record["ended"]:
+            cut.append(f"guest logs: ended early ({record['ended']})")
+        if cut:
+            winsbx.note_cut(out_dir, cut)
     log.info(f"Artifacts collected (offline) to {out_dir}")
 
 

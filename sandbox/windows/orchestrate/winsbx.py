@@ -1531,6 +1531,41 @@ def export_screenshots(shots: Screenshots, results_dir: Path, job: str) -> dict:
 # --- guest logs -------------------------------------------------------------------------------------
 
 
+def log_limits(parts: tuple[str, ...]) -> tuple[int, int]:
+    """What one guest log file may hold, and all together when it comes."""
+    # #4370: a full-capture run's Sysmon log and its export may be larger
+    # than any other log; they are the run's record, so they get their own cap.
+    if len(parts) == 1 and parts[0] in SYSMON_LOG_FILES:
+        return MAX_SYSMON_EXPORT, MAX_LOG_TOTAL + 2 * MAX_SYSMON_EXPORT
+    return MAX_LOG_FILE, MAX_LOG_TOTAL
+
+
+class LogBudget:
+    """Which files of the guest's Logs folder are read off its disk at all."""
+
+    def __init__(self) -> None:
+        self.files = self.bytes = 0
+
+    def __call__(self, parts: tuple[str, ...], size: int) -> bool:
+        limit, budget = log_limits(parts)
+        room = MAX_LOG_FILES if len(parts) == 1 else MAX_LOG_FILES - 200
+        if size > limit or self.bytes + size > budget or self.files >= room:
+            return False
+        self.files += 1
+        self.bytes += size
+        return True
+
+
+def note_cut(out_dir: Path, lines: list[str]) -> None:
+    """Add to what the run's report names as missing (export_result.py)."""
+    path = out_dir / "evidence-cut.json"
+    try:
+        known = json.loads(path.read_text())
+    except (OSError, ValueError):
+        known = []
+    path.write_text(json.dumps(known + lines))
+
+
 def safe_copy_tree(src: Path, dest: Path) -> dict:
     """Copy the guest's Logs directory without following anything (#3980).
 
@@ -1566,14 +1601,7 @@ def safe_copy_tree(src: Path, dest: Path) -> dict:
             if not stat.S_ISREG(st.st_mode):
                 stats["skipped_special"] += 1
                 continue
-            # #4370: a full-capture run's Sysmon log and its export may be larger
-            # than any other log; they are the run's record, so they get their own cap.
-            big = not rel.parts and name in SYSMON_LOG_FILES
-            limit, budget = (
-                (MAX_SYSMON_EXPORT, MAX_LOG_TOTAL + 2 * MAX_SYSMON_EXPORT)
-                if big
-                else (MAX_LOG_FILE, MAX_LOG_TOTAL)
-            )
+            limit, budget = log_limits((*rel.parts, name))
             if (
                 st.st_size > limit
                 or total + st.st_size > budget
@@ -2635,6 +2663,26 @@ def collect_downloads(
         and n not in (".", "..")
         and not any(ord(c) < 32 for c in n)
     ]
+    read = 0
+
+    def small(parts: tuple[str, ...], size: int) -> bool:
+        nonlocal read
+        if len(parts) != 1 or parts[0] not in names or parts[0] in exclude:
+            return False
+        if size > MAX_DOWNLOAD_FILE or read + size > MAX_DOWNLOAD_TOTAL:
+            if len(found) < MAX_DOWNLOADS:
+                found.append(
+                    {
+                        "name": parts[0],
+                        "size": size,
+                        "kept": False,
+                        "reason": "over the size limit",
+                    }
+                )
+            return False
+        read += size
+        return True
+
     with tempfile.TemporaryDirectory() as tmp:
         users = subprocess.run(
             ["virt-ls", "-a", str(disk), "/Users"],
@@ -2656,20 +2704,12 @@ def collect_downloads(
                 continue
             dest = Path(tmp) / f"u{len(list(Path(tmp).iterdir()))}"
             dest.mkdir()
-            for name in names:
-                subprocess.run(
-                    [
-                        "virt-copy-out",
-                        "-a",
-                        str(disk),
-                        f"/Users/{user}/Downloads/{name}",
-                        str(dest),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=600,
-                    env=env,
-                )
+            guest_files.from_disk(
+                disk,
+                f"/Users/{user}/Downloads",
+                lambda stream, dest=dest: guest_files.take_tree(stream, dest, small),
+                env,
+            )
         total = 0
         for path in sorted(Path(tmp).rglob("*")):
             if len(found) >= MAX_DOWNLOADS:
