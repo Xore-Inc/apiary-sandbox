@@ -457,6 +457,16 @@ afterwards:
   counts them). `screenshot_file` is the launcher's screenshot, else the
   screen frame nearest in time (15 s) between the navigations around the
   snapshot, else null.
+- **Pages are visits.** Opening an address again is another page (`visit`:
+  its number, the tab, and whether a recorded navigation or only a snapshot
+  shows it). A snapshot belongs to one visit at most: by its tab, else by exact
+  address and time when that leaves one. A screen frame belongs to the visit
+  that was on the screen, and only if one tab can have been open; `screenshots`
+  has at most 60 of them, `screenshot_count` says how many there are.
+  Everything else is in `unassigned.snapshots[]` and `unassigned.frames[]`
+  with `reason` and `reason_text`, and stays in the run's replay. Snapshots
+  carry the guest's clock, flows and frames the host's; up to 2 s behind is
+  accepted. A run lists at most 12 pages, first visits before returns.
 - **Technologies.** `webtech.py` (ours) matches HTTP Archive's Wappalyzer
   technology definitions (github.com/HTTPArchive/wappalyzer, **GPL-3.0**)
   against headers, cookies, HTML, meta tags, script URLs and the URL. The

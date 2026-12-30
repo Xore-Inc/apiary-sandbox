@@ -49,6 +49,21 @@ MAX_TIMELINE_TOTAL = 12 * 1024 * 1024
 MAX_DIFF_LINES = 4000
 MAX_DIFF_BYTES = 512 * 1024
 MAX_ROWS = 1500
+MAX_PAGE_FRAMES = 60
+# How far the guest's clock (snapshots) may run behind the host's (flows, frames).
+CLOCK_SLACK = 2.0
+# Why a snapshot or a screen frame belongs to no page (#55, #56).
+UNASSIGNED = {
+    "no-address": "the snapshot names no web address",
+    "no-time": "its time, or the time of a page, is not known",
+    "several-visits": "the address was opened more than once and nothing says which visit it shows",
+    "before-visit": "it is older than every recorded visit of its address",
+    "before-first-page": "no page was open yet",
+    "page-change": "one page was being replaced by the next",
+    "several-tabs": "more than one tab may have been open",
+    "browser-closed": "the browser was being closed",
+    "page-limit": "it belongs to a visit beyond the page limit",
+}
 MAX_OUT = 24 * 1024 * 1024
 HTML_TYPES = ("text/html", "application/xhtml")
 # Second-level public suffixes common enough to matter for the registrable
@@ -253,6 +268,173 @@ def snapshot_timeline(snaps: list[dict], job: str, frames: list[dict]) -> list[d
             }
         )
     return out
+
+
+def is_redirect(flow: dict) -> bool:
+    """A 3xx that names a target. A 304 answers with the cached page: a visit."""
+    return 300 <= int(flow.get("status") or 0) < 400 and bool(
+        header(flow.get("response_headers"), "location")
+    )
+
+
+def document_of(url: str) -> str:
+    """The address without its fragment, which no request carries."""
+    return url.partition("#")[0]
+
+
+def new_visit(url: str, start: float, nav: dict | None = None, tab: str | None = None) -> dict:
+    return {
+        "url": url,
+        "start": start,
+        # When it can have replaced the page before, and when it was there at the latest.
+        "since": start,
+        "loaded": max(start, float(nav.get("ts_end") or 0)) if nav else start,
+        "nav": nav,
+        "tab": tab,
+        "snaps": [],
+    }
+
+
+def assign_snapshots(navs: list[dict], snaps: list[dict]) -> tuple[list[dict], list[tuple]]:
+    """#55: one visit per navigation, and each snapshot in at most one of them.
+    The browser tab decides first: a tab that still shows the address is still
+    on its visit, and a visit seen in one tab is not another tab's. Then the
+    exact address and the time, if they leave one visit. A page no navigation
+    was recorded for (from the cache, a script's own address change, HTTP/3)
+    is a visit of its own. Returns the visits and (snapshot, reason) for the rest."""
+    answered = {f["url"] for f in navs if f.get("status")}
+    visits = [
+        new_visit(f["url"], float(f.get("ts_start") or 0), f)
+        for f in navs
+        if not is_redirect(f) and (f.get("status") or f["url"] not in answered)
+    ]
+    recorded = sorted(visits, key=lambda v: v["start"])
+    one_tab = len({s["target"] for s in snaps}) <= 1
+    rest: list[tuple] = []
+    shown: dict[str, tuple] = {}  # tab: its last snapshot and that one's visit
+
+    def put(visit: dict, snap: dict) -> dict:
+        if not visit["snaps"] and visit["nav"]:
+            visit["url"] = snap["url"]  # the same document, with its fragment
+        visit["tab"] = snap["target"]
+        visit["snaps"].append(snap)
+        return visit
+
+    for s in sorted(snaps, key=lambda s: (s["t"] is None, s["t"] or 0, s["seq"])):
+        if not s["url"].startswith(("http://", "https://")):
+            rest.append((s, "no-address"))
+            continue
+        same = [v for v in recorded if document_of(v["url"]) == document_of(s["url"])]
+        if s["t"] is None:
+            known = [v for v in visits if document_of(v["url"]) == document_of(s["url"])]
+            if len(known) > 1:
+                rest.append((s, "several-visits"))
+                continue
+            if not known:
+                known = [new_visit(s["url"], 0.0)]
+                visits += known
+            put(known[0], s)
+            continue
+        before, current = shown.get(s["target"], (None, None))
+        started = [v for v in same if v["start"] <= s["t"]] or [
+            v for v in same if v["start"] <= s["t"] + CLOCK_SLACK
+        ]
+        # Visits no tab has shown yet, and that this tab can have reached since
+        # its last snapshot.
+        options = [
+            v
+            for v in started
+            if v["tab"] is None and (before is None or v["loaded"] >= before["t"])
+        ]
+        if before and before["url"] == s["url"]:
+            if current is None and not options:
+                rest.append((s, "several-visits"))
+                continue
+            if current:
+                options = [current, *options]
+        visit = None
+        if one_tab and options:
+            visit = options[-1]  # the later navigation replaced the earlier in the only tab
+        elif len(options) == 1:
+            visit = options[0]
+        elif options:
+            rest.append((s, "several-visits"))
+        elif same and not started:
+            rest.append((s, "before-visit"))
+        else:
+            visit = new_visit(s["url"], s["t"], tab=s["target"])
+            if before:
+                visit["since"] = before["t"]
+            visits.append(visit)
+        if visit:
+            put(visit, s)
+            visit["loaded"] = max(visit["start"], min(visit["loaded"], s["t"]))
+        shown[s["target"]] = (s, visit)
+    return visits, rest
+
+
+def keep_visits(visits: list[dict]) -> list[dict]:
+    """At most MAX_PAGES, in time order. The first visit of every address goes
+    before any return to one, so a page that reloads itself hides no other."""
+    seen: set[str] = set()
+    first, again = [], []
+    for v in sorted(visits, key=lambda v: v["start"]):
+        (again if v["url"] in seen else first).append(v)
+        seen.add(v["url"])
+    return sorted((first + again)[:MAX_PAGES], key=lambda v: v["start"])
+
+
+def assign_frames(
+    frames: list[dict], visits: list[dict], snaps: list[dict]
+) -> tuple[dict[int, list[dict]], list[tuple]]:
+    """#56: each screen frame with the one visit that was on the screen, by
+    id() of the visit; (frame, reason) for the rest. A frame is the whole
+    screen, so it has an owner only when one tab can have been open."""
+    owned: dict[int, list[dict]] = {}
+    rest: list[tuple] = []
+    timed = [s for s in snaps if s["t"]]
+    closed = max((s["t"] for s in timed if s["trigger"] == "close"), default=float("inf"))
+    tabs: dict[str, tuple[float, float]] = {}
+    for tab in {s["target"] for s in timed}:
+        own = [s for s in timed if s["target"] == tab]
+        # One round reads the tabs one after another under one number, so only
+        # another round shows a tab missing. Between two rounds it may have been
+        # open already, or still.
+        opened = [v["since"] for v in visits if v["tab"] == tab]
+        opened.append(max((s["t"] for s in timed if s["seq"] < own[0]["seq"]), default=own[0]["t"]))
+        gone = min((s["t"] for s in timed if s["seq"] > own[-1]["seq"]), default=float("inf"))
+        tabs[tab] = (min(opened), gone)
+    order = sorted(visits, key=lambda v: v["since"])
+
+    def owner(frame: dict) -> dict | str:
+        try:
+            at = calendar.timegm(time.strptime(str(frame.get("at", "")), "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            return "no-time"
+        if not all(v["start"] for v in visits):
+            return "no-time"
+        end = at + 1  # the frame's time is cut to the second
+        if end > closed:
+            return "browser-closed"
+        there = [v for v in order if v["since"] < end]
+        if not there:
+            return "before-first-page"
+        if len(tabs) > 1:
+            open_tabs = [t for t, (low, high) in tabs.items() if low < end and at < high]
+            if len(open_tabs) != 1:
+                return "several-tabs"
+            there = [v for v in there if v["tab"] in (None, open_tabs[0])]
+            if not there or there[-1]["tab"] is None:
+                return "several-tabs"
+        return "page-change" if there[-1]["loaded"] > at else there[-1]
+
+    for frame in frames:
+        who = owner(frame)
+        if isinstance(who, str):
+            rest.append((frame, who))
+        else:
+            owned.setdefault(id(who), []).append(frame)
+    return owned, rest
 
 
 def html_lines(html: str) -> list[str]:
@@ -550,34 +732,25 @@ def build(args) -> dict:
         # The target's own hops were not seen (e.g. it was reached over HTTP/3, which
         # the gateway does not intercept): every navigation but the browser's start pages.
         navs = [f for f in navs if not START_PAGES.match(f["url"])]
-    page_urls: list[tuple[str, float, dict | None]] = []
-    seen = set()
-    for f in navs:
-        status = int(f.get("status") or 0)
-        if 300 <= status < 400:
-            continue
-        if f["url"] not in seen and len(page_urls) < MAX_PAGES:
-            seen.add(f["url"])
-            page_urls.append((f["url"], float(f.get("ts_start") or 0), f))
-    for s in snaps:
-        if (
-            s["url"]
-            and s["url"] not in seen
-            and s["url"].startswith(("http://", "https://"))
-            and len(page_urls) < MAX_PAGES
-        ):
-            seen.add(s["url"])
-            page_urls.append((s["url"], float(s["t"] or 0), None))
-    if not page_urls:
-        page_urls.append((browser.get("final_url") or target, 0.0, None))
-    page_urls.sort(key=lambda p: p[1] or 0)
+    # #55, #56: tell the visits apart first; title, content, changes and
+    # pictures of a page then come from its own visit only.
+    all_frames = [fr for fr in (frames.get("frames") or []) if isinstance(fr, dict)]
+    visits, loose_snaps = assign_snapshots(navs, snaps)
+    if not visits:
+        visits = [new_visit(browser.get("final_url") or target, 0.0)]
+    page_frames, loose_frames = assign_frames(all_frames, visits, snaps)
+    kept = keep_visits(visits)
+    for v in visits:
+        if not any(v is k for k in kept):
+            loose_snaps += [(s, "page-limit") for s in v["snaps"]]
+            loose_frames += [(fr, "page-limit") for fr in page_frames.get(id(v), [])]
 
     # Top-level documents that are not one of the pages (a new-tab page) belong to none of them.
     foreign = {f["i"] for f in all_navs if f not in navs}
 
     redirects = []
     for f in sorted(
-        (f for f in navs if 300 <= int(f.get("status") or 0) < 400),
+        (f for f in navs if is_redirect(f)),
         key=lambda f: f.get("ts_start") or 0,
     ):
         redirects.append(f["url"])
@@ -595,12 +768,12 @@ def build(args) -> dict:
         cc(ip)
 
     pages = []
-    for index, (url, start, nav) in enumerate(page_urls):
-        end = (
-            page_urls[index + 1][1]
-            if index + 1 < len(page_urls) and page_urls[index + 1][1]
-            else float("inf")
-        )
+    visited: dict[str, int] = {}
+    for v in sorted(visits, key=lambda v: v["start"]):
+        v["number"] = visited[v["url"]] = visited.get(v["url"], 0) + 1
+    for index, visit in enumerate(kept):
+        url, start, nav = visit["url"], visit["start"], visit["nav"]
+        end = (kept[index + 1]["start"] if index + 1 < len(kept) else 0) or float("inf")
         parts = urlsplit(url)
         host = (parts.hostname or "").lower()
         rows = [
@@ -610,11 +783,8 @@ def build(args) -> dict:
             and f.get("i") not in foreign
         ]
         content_rows = [f for f in rows if not system_request(f)] or rows
-        page_snaps = [
-            s
-            for s in snaps
-            if s["url"] == url or (s["url"] and urlsplit(s["url"]).hostname == host)
-        ]
+        page_snaps = visit["snaps"]
+        own_frames = page_frames.get(id(visit), [])
         served = (
             text_of(bodies.read(nav.get("response_body")), nav.get("content_type", ""))
             if nav
@@ -730,6 +900,12 @@ def build(args) -> dict:
             "url": url,
             "title": title[:1024],
             "first_seen": start or None,
+            # Which visit of this address it is, in which tab, and what shows it.
+            "visit": {
+                "number": visit["number"],
+                "tab": visit["tab"] or "",
+                "source": "navigation" if nav else "snapshot" if page_snaps else "target",
+            },
             "url_parts": {
                 "scheme": parts.scheme,
                 "domain": registrable(host),
@@ -762,9 +938,7 @@ def build(args) -> dict:
                         "sha256": hashlib.sha256(served.encode()).hexdigest() if served else "",
                     },
                     # dash#612 item 26: the snapshots themselves, in time order.
-                    "snapshots": snapshot_timeline(
-                        page_snaps, args.job, frames.get("frames") or []
-                    ),
+                    "snapshots": snapshot_timeline(page_snaps, args.job, own_frames),
                     "snapshot_count": len(page_snaps),
                     "changes": sum(d["changes"] for d in diffs),
                     "diffs": diffs,
@@ -779,9 +953,9 @@ def build(args) -> dict:
                         if f.get("method") != "GET" or f in navs
                     }
                 )[:500],
-                "screenshots": [fr for fr in (frames.get("frames") or []) if isinstance(fr, dict)][
-                    :60
-                ],
+                # Only its own; the limit comes after the assignment (#56).
+                "screenshots": own_frames[:MAX_PAGE_FRAMES],
+                "screenshot_count": len(own_frames),
                 "technologies": [],
             }
         )
@@ -858,6 +1032,21 @@ def build(args) -> dict:
             k: browser.get(k) for k in ("browser", "mode", "final_url", "source", "request_count")
         },
         "pages": pages,
+        # What belongs to no page, each once, with the reason in words.
+        "unassigned": {
+            "snapshots": [
+                {**entry, "reason": reason, "reason_text": UNASSIGNED[reason]}
+                for entry, (_, reason) in zip(
+                    snapshot_timeline([s for s, _ in loose_snaps], args.job, []),
+                    loose_snaps,
+                    strict=True,
+                )
+            ],
+            "frames": [
+                {**fr, "reason": reason, "reason_text": UNASSIGNED[reason]}
+                for fr, reason in loose_frames
+            ],
+        },
         "requests": requests,
         "countries": {ip: c for ip, c in countries.items() if c},
         "bodies": {"file": f"{args.job}.bodies.bin", "bytes": (extract or {}).get("body_bytes", 0)}
@@ -890,6 +1079,18 @@ def build(args) -> dict:
             else [
                 "The browser left no DOM snapshot (not a Chromium browser, or the page never finished loading): DOM changes are not available."
             ]
+        )
+        + (
+            [
+                f"Not assigned to a page: {len(loose_snaps)} DOM snapshots and {len(loose_frames)} screen frames. They are kept with the run, each with its reason."
+            ]
+            if loose_snaps or loose_frames
+            else []
+        )
+        + (
+            [f"Visits beyond the limit of {MAX_PAGES} pages: {len(visits) - len(kept)}."]
+            if len(visits) > len(kept)
+            else []
         ),
     }
 
