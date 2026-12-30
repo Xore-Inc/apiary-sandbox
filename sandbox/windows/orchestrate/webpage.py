@@ -64,6 +64,18 @@ UNASSIGNED = {
     "browser-closed": "the browser was being closed",
     "page-limit": "it belongs to a visit beyond the page limit",
 }
+MAX_NAVIGATION = 300
+# A browser follows a redirect at once; a later request for its target is another one.
+REDIRECT_SECONDS = 5.0
+# Why an entry of the navigation graph names no parent (APIARY#4713).
+UNLINKED = {
+    "browser-started": "the browser itself started it, not a page",
+    "no-referrer": "the request names no page it came from",
+    "no-request": "no request was recorded for it (cache, script or an unread connection)",
+    "parent-not-recorded": "the page it names was not recorded",
+    "several-parents": "more than one recorded visit fits",
+    "limit": "its parent is beyond the limit of recorded entries",
+}
 MAX_OUT = 24 * 1024 * 1024
 HTML_TYPES = ("text/html", "application/xhtml")
 # Second-level public suffixes common enough to matter for the registrable
@@ -437,6 +449,118 @@ def assign_frames(
     return owned, rest
 
 
+def origin_of(url: str) -> tuple[str, str]:
+    parts = urlsplit(url)
+    return parts.scheme, parts.netloc.lower()
+
+
+def navigation_graph(
+    navs: list[dict], embedded: list[dict], visits: list[dict], kept: list[dict]
+) -> dict:
+    """APIARY#4713: every document request and visit once, each with the one it came
+    from. Only two things prove a link: a redirect whose target was requested right
+    after it, and the page a request names in its Referer. Order in time alone never
+    does. Without proof, or with more than one fitting visit, the reason stands
+    instead. A parent is always earlier, so going round in circles is a longer path
+    here, not a loop."""
+    pages = {id(v): str(n) for n, v in enumerate(kept, 1)}
+    by_flow = {id(v["nav"]): v for v in visits if v["nav"]}
+    items = []
+    for f, frame in [(f, False) for f in navs] + [(f, True) for f in embedded]:
+        visit = by_flow.get(id(f))
+        kind = "redirect" if is_redirect(f) else "frame" if frame else "page"
+        items.append({"flow": f, "url": f["url"], "t": float(f.get("ts_start") or 0),
+                      "kind": kind, "frame": frame, "visit": visit})  # fmt: skip
+    items += [
+        {"flow": None, "url": v["url"], "t": v["start"], "kind": "page", "frame": False, "visit": v}
+        for v in visits
+        if not v["nav"]
+    ]
+    items.sort(key=lambda x: x["t"])
+    followed: set[int] = set()
+
+    def parent(at: int) -> tuple[dict | None, str, str, str]:
+        """(parent, relation, confidence, reason)"""
+        item = items[at]
+        if not item["flow"]:
+            return None, "", "", "no-request"
+        before = items[:at]
+        sources = [
+            r
+            for r in before
+            if r["kind"] == "redirect"
+            and id(r) not in followed
+            and r["frame"] == item["frame"]
+            and document_of(
+                urljoin(r["url"], header(r["flow"].get("response_headers"), "location"))
+            )
+            == item["url"]
+            and item["t"] <= max(r["t"], float(r["flow"].get("ts_end") or 0)) + REDIRECT_SECONDS
+        ]
+        if len(sources) == 1:
+            followed.add(id(sources[0]))
+            return sources[0], "redirect", "confirmed", ""
+        if sources:
+            return None, "", "", "several-parents"
+        headers = item["flow"].get("request_headers")
+        referer = document_of(header(headers, "referer"))
+        if not referer:
+            own = header(headers, "sec-fetch-site").lower() == "none"
+            return None, "", "", "browser-started" if own else "no-referrer"
+        # To another site browsers send only the origin, which may stand for any page of it.
+        trimmed = urlsplit(referer).path in ("", "/") and origin_of(referer) != origin_of(
+            item["url"]
+        )
+        fits = [
+            b
+            for b in before
+            if b["kind"] != "redirect"
+            and (
+                origin_of(b["url"]) == origin_of(referer)
+                if trimmed
+                else document_of(b["url"]) == referer
+            )
+        ]
+        if len(fits) != 1:
+            return None, "", "", "several-parents" if fits else "parent-not-recorded"
+        tabs = [x["visit"]["tab"] if x["visit"] else None for x in (fits[0], item)]
+        relation = (
+            "frame" if item["frame"] else "new-tab" if all(tabs) and tabs[0] != tabs[1] else "link"
+        )
+        return fits[0], relation, "likely" if trimmed else "confirmed", ""
+
+    links = [parent(at) for at in range(len(items))]
+    # The listed pages first; the rest in time order, as far as there is room.
+    ranked = sorted(range(len(items)), key=lambda n: (id(items[n]["visit"]) not in pages, n))
+    room = set(ranked[:MAX_NAVIGATION])
+    ids = {id(items[n]): f"n{n + 1}" for n in sorted(room)}
+    entries = []
+    for n in sorted(room):
+        item, (source, relation, confidence, reason) = items[n], links[n]
+        if source is not None and id(source) not in ids:
+            source, relation, confidence, reason = None, "", "", "limit"
+        proof = source if relation == "redirect" else item if source else None
+        entries.append(
+            {
+                "id": ids[id(item)],
+                "kind": item["kind"],
+                "url": item["url"][:4096],
+                "at": item["t"] or None,
+                "page": pages.get(id(item["visit"]), ""),
+                "tab": (item["visit"]["tab"] or "") if item["visit"] else "",
+                "status": int(item["flow"].get("status") or 0) if item["flow"] else 0,
+                "request": item["flow"].get("i") if item["flow"] else None,
+                "from": ids[id(source)] if source else None,
+                "relation": relation,
+                "confidence": confidence,
+                "proof": proof["flow"].get("i") if proof else None,
+                "reason": reason,
+                "reason_text": UNLINKED.get(reason, ""),
+            }
+        )
+    return {"entries": entries, "omitted": len(items) - len(entries)}
+
+
 def html_lines(html: str) -> list[str]:
     html = re.sub(r">\s*<", ">\n<", html.replace("\r", ""))
     return [line.strip()[:2000] for line in html.split("\n") if line.strip()][:60000]
@@ -745,6 +869,14 @@ def build(args) -> dict:
             loose_snaps += [(s, "page-limit") for s in v["snaps"]]
             loose_frames += [(fr, "page-limit") for fr in page_frames.get(id(v), [])]
 
+    since = min((float(f.get("ts_start") or 0) for f in navs), default=0.0)
+    embedded = [
+        f
+        for f in flows
+        if header(f.get("request_headers"), "sec-fetch-dest").lower() in ("iframe", "frame")
+        and float(f.get("ts_start") or 0) >= since
+    ]
+
     # Top-level documents that are not one of the pages (a new-tab page) belong to none of them.
     foreign = {f["i"] for f in all_navs if f not in navs}
 
@@ -1047,6 +1179,7 @@ def build(args) -> dict:
                 for fr, reason in loose_frames
             ],
         },
+        "navigation": navigation_graph(navs, embedded, visits, kept),
         "requests": requests,
         "countries": {ip: c for ip, c in countries.items() if c},
         "bodies": {"file": f"{args.job}.bodies.bin", "bytes": (extract or {}).get("body_bytes", 0)}

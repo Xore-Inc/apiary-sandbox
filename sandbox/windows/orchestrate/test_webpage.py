@@ -262,16 +262,20 @@ class Visits(unittest.TestCase):
 
     A, B = "https://shop.example/a", "https://shop.example/b"
 
-    def report(self, navs=(), snaps=(), frames=()):
-        """navs: (t, url[, status[, location]]); snaps: (t, url, title[, tab[, trigger[, round]]])."""
+    def report(self, navs=(), snaps=(), frames=(), embedded=()):
+        """navs, embedded: (t, url[, status[, location[, referer]]]); snaps: (t, url, title[, tab[, trigger[, round]]])."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "dom").mkdir()
             flows = []
-            for i, (t, url, *more) in enumerate(navs):
+            for i, (t, url, *more) in enumerate([*navs, *embedded]):
                 head = [*NAV[:2], ["sec-fetch-site", "same-origin" if i else "none"]]
+                if i >= len(navs):
+                    head[0] = ["sec-fetch-dest", "iframe"]
+                if len(more) > 2:
+                    head.append(["referer", more[2]])
                 item = flow(i, t, url, status=more[0] if more else 200, headers=head)
-                if len(more) > 1:
+                if len(more) > 1 and more[1]:
                     item["response_headers"].append(["location", more[1]])
                 flows.append(item)
             (root / "mitm-extract.json").write_text(json.dumps({"flows": flows}))
@@ -451,6 +455,103 @@ class Visits(unittest.TestCase):
         self.assertEqual(self.titles(data)[-1], ("b", "two", 1))
         self.assertEqual(self.loose(data, "snapshots"), [(1, "page-limit")])
         self.assertIn("Visits beyond the limit of 12 pages: 9.", data["notes"])
+
+
+class PageLinks(unittest.TestCase):
+    """APIARY#4713: a link needs proof; without it the reason stands."""
+
+    A, B = Visits.A, Visits.B
+    OTHER = "https://other.example/c"
+
+    def links(self, **run):
+        """(kind, last letter of the address, parent's place or its missing reason, relation)"""
+        graph = Visits.report(self, **run)["navigation"]
+        place = {e["id"]: n for n, e in enumerate(graph["entries"])}
+        return [
+            (e["kind"], e["url"][-1], place[e["from"]] if e["from"] else e["reason"], e["relation"])
+            for e in graph["entries"]
+        ]
+
+    def test_visits_a_frame_a_redirect_and_a_304(self):
+        # A twice and once in a frame, a 302 to B, and a 304 that leads nowhere.
+        got = self.links(
+            navs=[
+                (100, self.A),
+                (120, self.A + "go", 302, self.B, self.A),
+                (120.2, self.B, 200, "", self.A),
+                (140, self.A, 304, "", self.B),
+            ],
+            embedded=[(122, self.A, 200, "", self.B)],
+        )
+        self.assertEqual(
+            got,
+            [
+                ("page", "a", "browser-started", ""),
+                ("redirect", "o", 0, "link"),
+                ("page", "b", 1, "redirect"),
+                ("frame", "a", 2, "frame"),
+                ("page", "a", 2, "link"),
+            ],
+        )
+
+    def test_time_alone_links_nothing(self):
+        got = self.links(navs=[(100, self.A), (101, self.B)])
+        self.assertEqual(got[1], ("page", "b", "no-referrer", ""))
+        # The target of a redirect, asked for a minute later, is another visit.
+        got = self.links(navs=[(100, self.A), (110, self.A + "x", 302, self.B), (170, self.B)])
+        self.assertEqual(got[2], ("page", "b", "no-referrer", ""))
+
+    def test_a_page_opened_twice_is_not_guessed(self):
+        got = self.links(navs=[(100, self.A), (110, self.A), (120, self.B, 200, "", self.A)])
+        self.assertEqual(got[2][2], "several-parents")
+        two = [(100, self.A), (110, self.A + "x", 302, self.B), (110.1, self.A + "y", 302, self.B)]
+        self.assertEqual(self.links(navs=[*two, (110.3, self.B)])[3][2], "several-parents")
+
+    def test_a_circle_is_a_longer_path(self):
+        got = self.links(
+            navs=[(100, self.A), (110, self.B, 200, "", self.A), (120, self.A, 200, "", self.B)]
+        )
+        self.assertEqual([x[2] for x in got], ["browser-started", 0, 1])
+        # A redirect to itself: each request follows the one before it.
+        got = self.links(
+            navs=[(100, self.A, 302, self.A), (100.2, self.A, 302, self.A), (100.4, self.A)]
+        )
+        self.assertEqual([x[2] for x in got], ["browser-started", 0, 1])
+
+    def test_another_site_names_only_its_origin(self):
+        run = {"navs": [(100, self.A), (110, self.OTHER, 200, "", "https://shop.example/")]}
+        entry = Visits.report(self, **run)["navigation"]["entries"][1]
+        self.assertEqual((entry["from"], entry["confidence"]), ("n1", "likely"))
+        run["navs"].insert(1, (105, self.B, 200, "", self.A))
+        entry = Visits.report(self, **run)["navigation"]["entries"][2]
+        self.assertEqual((entry["from"], entry["reason"]), (None, "several-parents"))
+        got = self.links(navs=[(100, self.A), (110, self.B, 200, "", "https://shop.example/gone")])
+        self.assertEqual(got[1][2], "parent-not-recorded")
+
+    def test_tabs_a_missing_answer_and_a_page_without_a_request(self):
+        data = Visits.report(
+            self,
+            navs=[(100, self.A), (110, self.B, 200, "", self.A), (130, self.OTHER, 0, "", self.B)],
+            snaps=[
+                (105, self.A, "one", "tab1"),
+                (112, self.A, "one", "tab1"),
+                (112.5, self.B, "two", "tab2"),
+                (150, self.A + "cached", "three", "tab1"),
+            ],
+        )
+        entries = data["navigation"]["entries"]
+        self.assertEqual([e["relation"] for e in entries], ["", "new-tab", "link", ""])
+        self.assertEqual((entries[2]["status"], entries[3]["reason"]), (0, "no-request"))
+        self.assertEqual([e["page"] for e in entries], ["1", "2", "3", "4"])
+
+    def test_the_limit_keeps_the_pages_and_says_what_is_missing(self):
+        frames = [(101 + n / 100, self.A + f"f{n}", 200, "", self.A) for n in range(400)]
+        late = (300, self.B, 200, "", self.A + "f399")
+        graph = Visits.report(self, navs=[(100, self.A), late], embedded=frames)["navigation"]
+        self.assertEqual((len(graph["entries"]), graph["omitted"]), (webpage.MAX_NAVIGATION, 102))
+        self.assertEqual(
+            (graph["entries"][-1]["page"], graph["entries"][-1]["reason"]), ("2", "limit")
+        )
 
 
 class Fingerprints(unittest.TestCase):
