@@ -449,8 +449,23 @@ def assign_frames(
     return owned, rest
 
 
+def split_or_none(url: str):
+    """urlsplit, or an empty address for one no parser reads (a header is the site's text)."""
+    try:
+        return urlsplit(url)
+    except ValueError:
+        return urlsplit("")
+
+
+def redirect_target(base: str, location: str) -> str:
+    try:
+        return document_of(urljoin(base, location))
+    except ValueError:
+        return ""
+
+
 def origin_of(url: str) -> tuple[str, str]:
-    parts = urlsplit(url)
+    parts = split_or_none(url)
     return parts.scheme, parts.netloc.lower()
 
 
@@ -491,9 +506,7 @@ def navigation_graph(
             if r["kind"] == "redirect"
             and id(r) not in followed
             and r["frame"] == item["frame"]
-            and document_of(
-                urljoin(r["url"], header(r["flow"].get("response_headers"), "location"))
-            )
+            and redirect_target(r["url"], header(r["flow"].get("response_headers"), "location"))
             == item["url"]
             and item["t"] <= max(r["t"], float(r["flow"].get("ts_end") or 0)) + REDIRECT_SECONDS
         ]
@@ -508,7 +521,7 @@ def navigation_graph(
             own = header(headers, "sec-fetch-site").lower() == "none"
             return None, "", "", "browser-started" if own else "no-referrer"
         # To another site browsers send only the origin, which may stand for any page of it.
-        trimmed = urlsplit(referer).path in ("", "/") and origin_of(referer) != origin_of(
+        trimmed = split_or_none(referer).path in ("", "/") and origin_of(referer) != origin_of(
             item["url"]
         )
         fits = [
@@ -845,7 +858,7 @@ def build(args) -> dict:
             location = header(hop.get("response_headers"), "location")
             if not (300 <= int(hop.get("status") or 0) < 400) or not location:
                 break
-            url = urljoin(hop["url"], location)
+            url = redirect_target(hop["url"], location)
         navs = chain + [
             f
             for f in later

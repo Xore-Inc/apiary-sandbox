@@ -528,6 +528,17 @@ class PageLinks(unittest.TestCase):
         got = self.links(navs=[(100, self.A), (110, self.B, 200, "", "https://shop.example/gone")])
         self.assertEqual(got[1][2], "parent-not-recorded")
 
+    def test_an_address_no_parser_reads_ends_the_chain_and_keeps_the_report(self):
+        for bad in ("http://[", "//[::1"):
+            with self.subTest(bad=bad):
+                # As the target's own redirect, as a later one, and as the page before.
+                data = Visits.report(self, navs=[(100, self.A, 302, bad), (101, self.B)])
+                self.assertEqual(data["navigation"]["entries"][0]["url"], self.A)
+                run = {"navs": [(100, self.A), (110, self.A + "x", 302, bad), (110.2, self.B)]}
+                self.assertEqual([x[0] for x in self.links(**run)], ["page", "redirect", "page"])
+                got = self.links(navs=[(100, self.A), (110, self.B, 200, "", bad)])
+                self.assertEqual(got[1][2], "parent-not-recorded")
+
     def test_tabs_a_missing_answer_and_a_page_without_a_request(self):
         data = Visits.report(
             self,
