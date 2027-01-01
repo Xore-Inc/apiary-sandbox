@@ -457,6 +457,25 @@ afterwards:
   counts them). `screenshot_file` is the launcher's screenshot, else the
   screen frame nearest in time (15 s) between the navigations around the
   snapshot, else null.
+- **Pages are visits.** Opening an address again is another page (`visit`:
+  its number, the tab, and whether a recorded navigation or only a snapshot
+  shows it). A snapshot belongs to one visit at most: by its tab, else by exact
+  address and time when that leaves one. A screen frame belongs to the visit
+  that was on the screen, and only if one tab can have been open; `screenshots`
+  has at most 60 of them, `screenshot_count` says how many there are.
+  Everything else is in `unassigned.snapshots[]` and `unassigned.frames[]`
+  with `reason` and `reason_text`, and stays in the run's replay. Snapshots
+  carry the guest's clock, flows and frames the host's; up to 2 s behind is
+  accepted. A run lists at most 12 pages, first visits before returns.
+- **How pages lead to each other.** `navigation.entries[]` has every document
+  request and visit once, redirects and frames too: `from` is the entry it came
+  from, with `relation` (`redirect`, `link`, `new-tab`, `frame`), `confidence`
+  and `proof`, the request whose header shows it. Proof is a redirect's
+  `Location` that was requested within 5 s, or a `Referer` that fits exactly
+  one earlier visit (`likely` when the browser sent only the site). Without it
+  `from` is null and `reason` and `reason_text` say why. `page` is the page's
+  id in `pages`, empty for the rest. At most 300 entries, `omitted` counts the
+  others. `redirects` on the first page stays as it was.
 - **Technologies.** `webtech.py` (ours) matches HTTP Archive's Wappalyzer
   technology definitions (github.com/HTTPArchive/wappalyzer, **GPL-3.0**)
   against headers, cookies, HTML, meta tags, script URLs and the URL. The
