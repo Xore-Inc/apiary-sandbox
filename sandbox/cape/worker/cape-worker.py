@@ -515,7 +515,8 @@ class CapeClient:
             resp = self._request("GET", f"/apiv2/tasks/status/{task_id}/")
             data = (resp or {}).get("data") if isinstance(resp, dict) else None
             last_status = data if isinstance(data, str) else "unknown"
-            if self.on_poll:
+            # Only while CAPE runs this task: a guest that runs for another task is not ours.
+            if self.on_poll and last_status == "running":
                 self.on_poll()
             if last_status == "reported":
                 return last_status

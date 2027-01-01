@@ -356,14 +356,18 @@ class CapeTest(Bench):
             request.write_text(json.dumps({"version": 1, "options": {}, "attempt": given}))
             self.assertEqual(cape.RunPlan.from_request(request, sample).attempt, kept, given)
 
-    def test_the_poll_hook_runs_while_waiting(self):
+    def test_the_poll_hook_runs_only_while_this_task_runs(self):
+        # While the task still waits in CAPE, the guest that runs belongs to another one.
         client, seen = cape.CapeClient("http://127.0.0.1:1", ""), []
-        answers = iter(["running", "reported"])
-        client._request = lambda *args, **kwargs: {"data": next(answers)}
-        client.on_poll = lambda: seen.append(1)
+        answers = iter(["pending", "running", "reported"])
+        current = []
+        client._request = lambda *args, **kwargs: (
+            current.append(next(answers)) or {"data": current[-1]}
+        )
+        client.on_poll = lambda: seen.append(current[-1])
         with patch.object(cape.time, "sleep", lambda seconds: None):
             client.wait(1)
-        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen, ["running"])
 
 
 if __name__ == "__main__":

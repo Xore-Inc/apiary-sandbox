@@ -560,7 +560,12 @@ def files_written(changed: list, limit: int = 300, process: str = "", digests: d
             at = ""
         row = {"path": parts[0][:1024], "process": process, "at": at, "op": "written"}
         if digests is not None:
-            size = int(parts[1]) if parts[1].isdecimal() else None
+            # The list is the guest's: a size is plain digits of a length a file can have.
+            size = (
+                int(parts[1])
+                if parts[1].isascii() and parts[1].isdigit() and len(parts[1]) <= 15
+                else None
+            )
             found = "empty" if size == 0 else digests.get(parts[0])
             if found is None:
                 found = "too_large" if size is not None and size > DIGEST_MAX else "not_read"

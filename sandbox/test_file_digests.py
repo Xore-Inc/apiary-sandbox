@@ -115,6 +115,17 @@ class Exporter(unittest.TestCase):
         )
         self.assertFalse(any("sha256" in row for path, row in rows.items() if path != "/tmp/a"))
 
+    def test_a_size_no_file_can_have_is_not_taken(self):
+        # The list is the guest's: a damaged line must not end the export or reach the store.
+        for size in ("9" * 5000, "9" * 30, "\u0663\u0664", "-5"):
+            row = EXPORT.files_written([f"/tmp/a\t{size}\t1764000000"], digests={})[0]
+            self.assertIsNone(row.get("size"), size[:40])
+            self.assertEqual(row["digest_missing"], "not_read")
+
+    def test_a_tab_in_a_file_name_puts_no_number_of_its_own_there(self):
+        row = EXPORT.files_written([f"/tmp/a\t{'9' * 30}\t7\t1764000000"], digests={})[0]
+        self.assertIsNone(row.get("size"))
+
     def test_android_sha256sum_output_is_read(self):
         rows = self.read(f"{'b' * 64}  /tmp/late\n")
         self.assertEqual({r["path"]: r.get("sha256") for r in rows}["/tmp/late"], "b" * 64)
