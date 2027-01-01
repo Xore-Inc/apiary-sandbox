@@ -119,6 +119,14 @@ class PurgeTests(unittest.TestCase):
         self.assertTrue(any("symlink" in k for k in receipt["kept"]))
         self.assertFalse((self.pending / f"{RUN}.purge").exists())
 
+    def test_a_cape_result_takes_its_clean_up_receipt_with_it(self):
+        folder = self.roots["cape-results"]
+        for name in (f"{SHA}_cape.json", f"cape-{SHA}.cleanup", f"cape-{'e' * 64}.cleanup"):
+            (folder / name).write_text("{}")
+        self.marker([{"type": "cape-result", "sha256": SHA}])
+        self.assertEqual(purge.main([]), 0)
+        self.assertEqual([p.name for p in folder.iterdir()], [f"cape-{'e' * 64}.cleanup"])
+
     def test_a_download_another_result_lists_is_kept(self):
         (self.roots["windows-export"] / "windows-20261202T040000-cccccccccccc.json").write_text(
             json.dumps({"downloads": [{"sha256": DL}]})

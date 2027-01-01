@@ -29,6 +29,7 @@ sys.modules["cleanup_receipt"] = receipts
 windows = load("windows_run_sample_receipts", "windows/orchestrate/run_sample.py")
 ghosts = load("ghosts_run_sample_receipts", "ghosts/orchestrate/run_sample.py")
 winsbx = load("winsbx_receipts", "windows/orchestrate/winsbx.py")
+cape = load("cape_worker_receipts", "cape/worker/cape-worker.py")
 
 QEMU_IMG = """#!/bin/sh
 [ "$1" = info ] && { printf '{"backing-filename": "%s"}' "$(cat "$4.backing")"; exit 0; }
@@ -255,6 +256,113 @@ class LinuxTest(Bench):
         assert cleanup
         self.assertGreater(cleanup[0].index("cleanup_receipt ||"), cleanup[0].index("rm -f --"))
         self.assertNotIn("overlay_destroyed", text)
+
+
+class CapeTest(Bench):
+    """CAPE resets its guest itself (sandbox#58): the worker holds the disk the guest
+    ran on and looks at what the reset left behind."""
+
+    SHA = "c" * 64
+    JOB = f"cape-{SHA}"
+
+    def setUp(self):
+        super().setUp()
+        self.disk, self.golden = self.root / "vm.qcow2", self.root / "golden.qcow2"
+        self.golden.touch()
+        self.state.write_text("shut off\n")
+        for name, value in {
+            "RESULTS_DIR": self.export,
+            "CAPE_VM_DISK": self.disk,
+            "CAPE_GOLDEN_IMAGE": self.golden,
+            "acquire_kvm_lock": lambda: None,
+            "fresh_inetsim": lambda: None,
+            "ids_follow_start": lambda *args: "",
+            "ids_offline": lambda *args: None,
+            "collect_netgw": lambda *args: {},
+        }.items():
+            self.enterContext(patch.object(cape, name, value, create=True))
+
+    def overlay(self, text: str) -> None:
+        """The machinery's reset: a new file on the golden image."""
+        self.disk.unlink(missing_ok=True)
+        self.disk.write_text(text)
+        Path(f"{self.disk}.backing").write_text(str(self.golden))
+
+    def analyse(self, *, runs=True, resets=True, stops=True, fails=False) -> None:
+        bench = self
+
+        class Client:
+            on_poll = None
+
+            def submit(self, sample, plan=None):
+                return 7
+
+            def wait(self, task_id):
+                if runs:
+                    bench.overlay("the guest runs on this")
+                    bench.state.write_text("running\n")
+                    self.on_poll()
+                    self.on_poll()
+                    if resets:
+                        bench.overlay("fresh")
+                    if stops:
+                        bench.state.write_text("shut off\n")
+                if fails:
+                    raise cape.CapeError("task 7 ended in state 'failed_analysis'")
+                return "reported"
+
+            def report(self, task_id):
+                return {}
+
+        plan = cape.RunPlan({}, self.root / "sample.exe")
+        plan.run_id, plan.attempt = "run_" + "d" * 64, 2
+        cape.analyse_one(Client(), self.SHA, self.root / "sample.exe", "t", plan)
+
+    def checks(self) -> dict:
+        got = self.receipt(self.JOB)
+        self.assertEqual(
+            (got["job"], got["run_id"], got["attempt"]), (self.JOB, "run_" + "d" * 64, 2)
+        )
+        return got["checks"]
+
+    def test_a_reset_guest_is_confirmed(self):
+        self.analyse()
+        self.assertEqual(self.checks(), {"guest_off": True, "disk_reset": True})
+
+    def test_a_reset_that_fails_says_no(self):
+        self.analyse(resets=False)
+        self.assertEqual(self.checks(), {"guest_off": True, "disk_reset": False})
+
+    def test_a_guest_that_stays_on_says_no_also_after_a_failed_analysis(self):
+        with self.assertRaises(cape.CapeError):
+            self.analyse(stops=False, resets=False, fails=True)
+        self.assertEqual(self.checks(), {"guest_off": False, "disk_reset": False})
+
+    def test_no_receipt_where_the_guest_was_never_seen(self):
+        self.overlay("fresh")
+        self.analyse(runs=False)
+        self.assertEqual(list(self.export.glob("*.cleanup")), [])
+
+    def test_a_disk_that_cannot_be_looked_at_breaks_no_analysis(self):
+        with patch.object(receipts, "hold_disk", side_effect=PermissionError("no")):
+            self.analyse()
+        self.assertEqual(list(self.export.glob("*.cleanup")), [])
+
+    def test_the_request_names_the_attempt(self):
+        request, sample = self.root / "a.request", self.root / "sample.exe"
+        sample.write_bytes(b"MZ")
+        for given, kept in ((3, 3), (0, 0), ("3", 0), (True, 0)):
+            request.write_text(json.dumps({"version": 1, "options": {}, "attempt": given}))
+            self.assertEqual(cape.RunPlan.from_request(request, sample).attempt, kept, given)
+
+    def test_the_poll_hook_runs_while_waiting(self):
+        client, seen = cape.CapeClient("http://127.0.0.1:1", ""), []
+        answers = iter(["running", "reported"])
+        client._request = lambda *args, **kwargs: {"data": next(answers)}
+        client.on_poll = lambda: seen.append(1)
+        with patch.object(cape.time, "sleep", lambda seconds: None):
+            client.wait(1)
+        self.assertEqual(len(seen), 2)
 
 
 if __name__ == "__main__":
