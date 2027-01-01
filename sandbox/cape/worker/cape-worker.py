@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import importlib
 import json
 import mimetypes
 import os
@@ -157,6 +158,11 @@ LIVE_SESSION = os.environ.get(
     "CAPE_LIVE_SESSION", "/usr/local/libexec/honeypot-sandbox/live/live_session.py"
 )
 CAPE_DOMAIN = os.environ.get("CAPE_VM_DOMAIN", "win11-cape")
+# The guest's overlay and golden image, as in conf/capekvm.conf.
+CAPE_VM_DISK = Path(os.environ.get("CAPE_VM_DISK", "/var/dockge/sandbox/vms/win11-cape.qcow2"))
+CAPE_GOLDEN_IMAGE = Path(
+    os.environ.get("CAPE_GOLDEN_IMAGE", "/var/dockge/sandbox/golden-images/win11-cape.qcow2")
+)
 RUN_ID_RE = re.compile(r"^run_[0-9a-f]{8,64}$")
 EXPIRY_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$")
 CAPE_ANALYSES = Path(os.environ.get("CAPE_ANALYSES_DIR", "/opt/CAPEv2/storage/analyses"))
@@ -277,6 +283,8 @@ class RunPlan:
         elif interactivity in ("off", "live"):
             parts.append("nohuman=1")
         self.run_id = ""
+        # APIARY#4697: which attempt of the run asked; only the receipt repeats it.
+        self.attempt = 0
         self.recording_expires_at = ""
         self.options = ",".join(parts)
         # #4102 phase 3: the network mode is checked again here; a value this
@@ -314,6 +322,8 @@ class RunPlan:
         plan = cls(options, sample)
         run_id = str(value.get("run_id") or "")
         plan.run_id = run_id if RUN_ID_RE.match(run_id) else ""
+        attempt = value.get("attempt")
+        plan.attempt = attempt if type(attempt) is int and 0 < attempt < 1000 else 0
         expires = str(value.get("recording_expires_at") or "")
         plan.recording_expires_at = expires if EXPIRY_RE.match(expires) else ""
         return plan
@@ -385,6 +395,9 @@ class CapeClient:
     <key>` (CAPE_API_TOKEN, empty for a loopback-only deployment where the
     web service has no auth configured).
     """
+
+    # Called on every poll while a task is waited for.
+    on_poll = None
 
     def __init__(self, base: str, token: str) -> None:
         self.base = base
@@ -502,6 +515,8 @@ class CapeClient:
             resp = self._request("GET", f"/apiv2/tasks/status/{task_id}/")
             data = (resp or {}).get("data") if isinstance(resp, dict) else None
             last_status = data if isinstance(data, str) else "unknown"
+            if self.on_poll:
+                self.on_poll()
             if last_status == "reported":
                 return last_status
             if last_status.startswith("failed") or last_status == "banned":
@@ -1137,6 +1152,56 @@ def ids_offline(task_id: int, job: str) -> dict | None:
     return record
 
 
+class GuestWatch:
+    """APIARY#4697: CAPE resets its guest itself (capekvm.stop), so the worker
+    looks at what that left behind. It holds the disk the guest ran on, taken
+    while the guest runs: CAPE has made it by then, and its reset must replace
+    it. Nothing here may fail an analysis."""
+
+    def __init__(self) -> None:
+        self.used = None
+
+    @staticmethod
+    def state() -> str:
+        try:
+            return subprocess.run(
+                ["virsh", "domstate", CAPE_DOMAIN],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    def look(self) -> None:
+        if self.used is None and self.state() == "running":
+            try:
+                self.used = importlib.import_module("cleanup_receipt").hold_disk(CAPE_VM_DISK)
+            except Exception as exc:  # noqa: BLE001 -- see the class docstring
+                log(f"  [!] cannot look at the guest's disk: {exc}")
+
+    def write_receipt(self, sha: str, plan: RunPlan | None) -> None:
+        """<cape-sha>.cleanup beside the result. None when the guest was never
+        seen running: then nobody can say what became of its disk."""
+        if self.used is None:
+            return
+        try:
+            receipts = importlib.import_module("cleanup_receipt")
+            checks = {
+                "guest_off": self.state() == "shut off",
+                "disk_reset": receipts.disk_is_fresh(CAPE_VM_DISK, CAPE_GOLDEN_IMAGE, self.used),
+            }
+            run_id, attempt = (plan.run_id, plan.attempt) if plan else ("", 0)
+            receipts.write(RESULTS_DIR, f"cape-{sha}", run_id, attempt, checks)
+            log(f"  [+] clean-up checked: {checks}")
+        except Exception as exc:  # noqa: BLE001 -- see the class docstring
+            log(f"  [!] no clean-up receipt written: {exc}")
+        finally:
+            # An open handle keeps the blocks of the deleted disk in use.
+            self.used.close()
+
+
 def analyse_one(
     client: CapeClient, sha: str, sample: Path, requested_at: str, plan: RunPlan | None = None
 ) -> dict:
@@ -1152,6 +1217,8 @@ def analyse_one(
     ids_eve = ""
     task_id = None
     reported = False
+    watch = GuestWatch()
+    client.on_poll = watch.look
     try:
         if net_mode == "isolated":
             fresh_inetsim()
@@ -1184,6 +1251,8 @@ def analyse_one(
             ids_eve = ""
         if gateway_up:
             netgw_down(job, run_dir)
+        # Under the lock: no other run of this worker has started a guest since.
+        watch.write_receipt(sha, plan)
         if kvm_lock is not None:
             kvm_lock.close()  # releases the flock
 
