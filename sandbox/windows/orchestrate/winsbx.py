@@ -1821,6 +1821,9 @@ def sample_behaviour(events: list[dict], origins: list) -> dict:
     return {"techniques": techniques, "tags": tags}
 
 
+SYSMON_SHA256 = re.compile(r"(?:^|,)SHA256=([0-9A-Fa-f]{64})(?:,|$)")
+
+
 def behaviour_from_sysmon(events: list[dict], run_name: str, origins: list | None = None) -> dict:
     """The run's process tree, files, registry, DNS and connections from the
     end-of-run Sysmon export. #4400: with `origins` (guest_telemetry.Scope over
@@ -1832,6 +1835,8 @@ def behaviour_from_sysmon(events: list[dict], run_name: str, origins: list | Non
         origins = [""] * len(events)
     procs, order_seen = {}, []
     files, registry, dns, net = [], [], [], []
+    # #52: (pid, path) -> the row of that write, for the digest Sysmon reports after it.
+    writes = {}
     for event, origin in zip(events, origins, strict=False):
         eid, data, at = event.get("id"), event["data"], str(event.get("time", ""))
         if eid == 1:
@@ -1849,18 +1854,30 @@ def behaviour_from_sysmon(events: list[dict], run_name: str, origins: list | Non
             if scoped:
                 procs[pid]["origin"] = origin
                 order_seen.append(procs[pid])
-        elif eid in (11, 23, 26):
-            files.append(
-                (
-                    {
-                        "path": str(data.get("TargetFilename", ""))[:1024],
-                        "process": str(data.get("Image", ""))[:512],
-                        "at": at,
-                        "op": "create" if eid == 11 else "delete",
-                    },
-                    origin,
-                )
-            )
+        elif eid in (11, 23, 26, 29):
+            path = str(data.get("TargetFilename", ""))[:1024]
+            key = (_int(data.get("ProcessId")), path.lower())
+            # FileExecutableDetected: the digest of a whole new program, as the guest reports it.
+            sha = SYSMON_SHA256.search(str(data.get("Hashes", ""))) if eid == 29 else None
+            if eid == 29 and not sha:
+                continue
+            row = writes.get(key) if sha else None
+            if sha and row and row.get("sha256", sha[1].lower()) == sha[1].lower():
+                row.update(sha256=sha[1].lower(), digest_by="guest")
+                continue
+            row = {
+                "path": path,
+                "process": str(data.get("Image", ""))[:512],
+                "at": at,
+                "op": "write" if sha else "create" if eid == 11 else "delete",
+            }
+            files.append((row, origin))
+            if sha:
+                row.update(sha256=sha[1].lower(), digest_by="guest")
+            if eid in (11, 29):
+                writes[key] = row
+            else:
+                writes.pop(key, None)
         elif eid in (12, 13, 14):
             detail = f" = {str(data.get('Details', ''))[:256]}" if eid == 13 else ""
             registry.append(

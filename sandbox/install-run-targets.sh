@@ -56,6 +56,7 @@ pairs=(
   # steps run it); a hand-copied install fell behind #4435/#4620 unnoticed.
   "$here/windows/setup/render-domain.py:$libexec/windows/setup/render-domain.py"
   "$here/cape/worker/cape-worker.py:/opt/honeypot-cape/worker/cape-worker.py"
+  "$here/cleanup_receipt.py:/opt/honeypot-cape/worker/cleanup_receipt.py"
   # #4338: the guest side of the live workspace and the Linux export of its action log.
   # #4673: the subfolder check, used by run-linux-sample.sh and winsbx.py.
   "$here/run_layout.py:$libexec/run_layout.py"

@@ -430,6 +430,9 @@ run() {
     # report shows the marker file's path and content, not only logcat.
     adb_ shell "find /data/data/$pkg /data/user_de/0/$pkg /sdcard/Android/data/$pkg -type f -exec stat -c '%n|%s|%Y' {} + 2>/dev/null" |
       tr -d '\r' | awk -F'|' 'NF==3 {printf "%s\t%s\t%s\n", $1, $2, $3}' >"$result/files-created-or-changed.tsv" || true
+    # #52: the digest of each of those files up to 50 MiB, as the device reports it.
+    adb_ shell "timeout 60 find /data/data/$pkg /data/user_de/0/$pkg /sdcard/Android/data/$pkg -type f -size -51200k -exec sha256sum {} + 2>/dev/null | head -n 500" |
+      tr -d '\r' >"$result/files-digests.tsv" || true
     {
       echo
       echo "## files written by the app (small text files, first 256 bytes)"

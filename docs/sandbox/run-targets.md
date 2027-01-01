@@ -160,11 +160,16 @@ the run and the attempt, and one yes or no per check:
 | Linux, Android | `guest_removed`, `disk_removed` |
 | Windows | `guest_off`, `disk_reset` |
 | GHOSTS | `disk_reset`, `guest_restarted` |
+| CAPE | `guest_off`, `disk_reset` |
 
 A check that could not be made is a no. The result itself is written before the
 reset, so it says nothing about it. The backend waits an hour for the receipt; a run
-without one shows its clean-up as not measured. CAPE runs write none yet. The purge
-removes receipts with the run's other files.
+without one shows its clean-up as not measured. The purge removes receipts with the
+run's other files.
+
+CAPE resets its guest itself, so its worker holds the guest's disk while the guest
+runs and looks after the task is over; the receipt is `cape-<sha256>.cleanup` in the
+CAPE results folder. A task whose guest was never seen running leaves none.
 
 ## Tools collection (#4223)
 
@@ -223,3 +228,20 @@ CAPE worker, keeping a `.bak-runtargets-<stamp>` backup of every file it
 replaces. The statictools units come with
 `analysis/ghidra/install-analysis-host.sh --host-files-only`, and the probe with
 `scripts/install-analyzer-readiness.sh`.
+
+## Digests of the files a run leaves behind
+
+Rows in `files_written` carry the SHA-256 of a whole file where one was taken (#52). The
+dashboard links them to the run that produced them (Xore-Inc/APIARY#4663).
+
+| Runner | Which files | Taken |
+|---|---|---|
+| Linux (x86, ARM, desktop) | created or changed files still there at the end | up to 500 files, 50 MiB each, 256 MiB and 60 seconds in all (`files-digests.tsv`) |
+| Android | the app's files still there at the end | up to 500 files under 50 MiB, within 60 seconds |
+| Windows | new programs only | Sysmon's FileExecutableDetected event, as the file is written |
+
+Every one of these digests is **reported by the guest** (`digest_by: "guest"`): the guest is the
+machine the sample ran on, so the sample can influence it. CAPE's collected files and a browser
+run's kept downloads are hashed on the host and stay separate records. A file that was too large,
+empty, still changing or not read says so in `digest_missing`; no digest is ever taken of a part.
+

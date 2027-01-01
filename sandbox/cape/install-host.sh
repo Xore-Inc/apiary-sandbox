@@ -273,6 +273,8 @@ runuser -u cape -- qemu-img create -q -f qcow2 -F qcow2 -b "$golden" "$vms_dir/w
 echo "== spool worker"
 install -d -m 0755 -o root -g root /opt/honeypot-cape/worker
 install -m 0755 -o root -g root "$script_dir/worker/cape-worker.py" /opt/honeypot-cape/worker/cape-worker.py
+# APIARY#4697: the worker writes a clean-up receipt after each task.
+install -m 0755 -o root -g root "$script_dir/../cleanup_receipt.py" /opt/honeypot-cape/worker/cleanup_receipt.py
 install -d -m 0755 /var/lib/honeypot-cape /var/lib/honeypot-cape/requests
 install -d -m 0770 -o root -g root /var/lib/honeypot-cape/requests/pending
 install -d -m 0750 -o root -g root /var/lib/honeypot-cape/results

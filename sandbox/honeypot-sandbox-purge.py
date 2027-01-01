@@ -267,6 +267,8 @@ def cape_result(purge: Purge, sha: str) -> None:
                 purge.errors.append(f"cape task {task_id}: {exc}")
     for suffix in CAPE_SUFFIXES:
         purge.remove("cape-results", sha + suffix)
+    for suffix in (".cleanup", ".cleanup.new"):  # the worker's clean-up receipt
+        purge.remove("cape-results", f"cape-{sha}{suffix}")
 
 
 def apply(artifact: dict, purge: Purge) -> None:
