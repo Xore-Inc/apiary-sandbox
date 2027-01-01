@@ -39,6 +39,16 @@ class Guest(unittest.TestCase):
             rows = (root / "files-digests.tsv").read_text().splitlines()
             return {Path(path).name: value for value, path in (row.split("\t", 1) for row in rows)}
 
+    def test_the_lists_before_and_after_are_compared_in_one_order(self):
+        steps = [
+            line.strip()
+            for line in RUNNER.splitlines()
+            if "files-before.tsv" in line or "files-after.tsv" in line
+        ]
+        self.assertEqual(len(steps), 3)
+        for step in steps:
+            self.assertRegex(step, r"(^|\| )LC_ALL=C (sort|comm) ")
+
     def test_whole_files_get_their_digest_and_the_rest_a_reason(self):
         def make(root):
             (root / "kept.bin").write_bytes(b"payload")
