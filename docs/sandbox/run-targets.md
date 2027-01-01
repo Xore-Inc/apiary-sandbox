@@ -160,11 +160,16 @@ the run and the attempt, and one yes or no per check:
 | Linux, Android | `guest_removed`, `disk_removed` |
 | Windows | `guest_off`, `disk_reset` |
 | GHOSTS | `disk_reset`, `guest_restarted` |
+| CAPE | `guest_off`, `disk_reset` |
 
 A check that could not be made is a no. The result itself is written before the
 reset, so it says nothing about it. The backend waits an hour for the receipt; a run
-without one shows its clean-up as not measured. CAPE runs write none yet. The purge
-removes receipts with the run's other files.
+without one shows its clean-up as not measured. The purge removes receipts with the
+run's other files.
+
+CAPE resets its guest itself, so its worker holds the guest's disk while the guest
+runs and looks after the task is over; the receipt is `cape-<sha256>.cleanup` in the
+CAPE results folder. A task whose guest was never seen running leaves none.
 
 ## Tools collection (#4223)
 
