@@ -274,6 +274,7 @@ class CapeTest(Bench):
             "RESULTS_DIR": self.export,
             "CAPE_VM_DISK": self.disk,
             "CAPE_GOLDEN_IMAGE": self.golden,
+            "NETGW_RUNS": self.root / "netgw-runs",
             "acquire_kvm_lock": lambda: None,
             "fresh_inetsim": lambda: None,
             "ids_follow_start": lambda *args: "",
