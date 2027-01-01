@@ -38,7 +38,7 @@ GUEST_FILES = frozenset(
     """
     analysis-path.txt applied-run-options.json authenticode.txt classification-error.txt
     classification.json execution-mode.txt exiftool.txt exit-status.txt files-after.tsv
-    files-before.tsv files-created-or-changed.tsv file-type.txt finished-at.txt
+    files-before.tsv files-created-or-changed.tsv files-digests.tsv file-type.txt finished-at.txt
     guest-network.pcap guest-tcpdump.log interaction.log interaction-stdout.txt
     interaction-summary.json interaction-who.txt kernel.txt layout-error.txt
     monitor-events.jsonl monitor-stdout.txt payload-started-at.txt pe-forensics-error.txt

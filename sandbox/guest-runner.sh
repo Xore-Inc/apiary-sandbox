@@ -594,6 +594,36 @@ comm -13 "$result/files-before.tsv" "$result/files-after.tsv" >"$result/files-cr
   done <"$result/files-created-or-changed.tsv"
   ((shown > 0)) || echo "(none)"
 } >>"$result/stdout.txt" 2>/dev/null || true
+# #52: file digests. The SHA-256 of each changed file, in the order the report lists them. Whole
+# files only: one that is too large or still being written gets the reason instead. The sample
+# has these files and this guest in its hands, so the host marks every digest as the guest's.
+digest_changed_files() {
+  local list=$1 path before size sum taken=0 budget=$((256 * 1024 * 1024)) stop_at=$((SECONDS + 60))
+  while IFS=$'\t' read -r path _; do
+    ((taken < 500 && SECONDS < stop_at)) || break
+    case $path in */.cache/* | */.mozilla/* | */.config/mozilla/* | */.config/google-chrome/* | */.config/libreoffice/* | /tmp/.X11-unix/*) continue ;; esac
+    taken=$((taken + 1))
+    if [[ -L $path || ! -f $path ]]; then
+      printf 'not_a_file\t%s\n' "$path"
+    elif ! before=$(stat -c '%s %y' -- "$path" 2>/dev/null); then
+      printf 'not_read\t%s\n' "$path"
+    elif size=${before%% *} && ((size == 0)); then
+      printf 'empty\t%s\n' "$path"
+    elif ((size > 50 * 1024 * 1024)); then
+      printf 'too_large\t%s\n' "$path"
+    elif ((size > budget)) || ! sum=$(timeout 10 sha256sum -- "$path" 2>/dev/null); then
+      printf 'not_read\t%s\n' "$path"
+    elif [[ $(stat -c '%s %y' -- "$path" 2>/dev/null) != "$before" ]]; then
+      printf 'changed\t%s\n' "$path"
+    else
+      budget=$((budget - size))
+      sum=${sum#\\}
+      printf '%s\t%s\n' "${sum%% *}" "$path"
+    fi
+  done <"$list"
+}
+digest_changed_files "$result/files-created-or-changed.tsv" >"$result/files-digests.tsv" 2>/dev/null || true
+# #52: end
 stop_instrumentation
 pcap_pid=
 date -u +%FT%TZ >"$result/finished-at.txt"

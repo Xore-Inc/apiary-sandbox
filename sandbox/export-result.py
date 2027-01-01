@@ -517,9 +517,28 @@ def payload_started_at(result: Path, tree: list) -> str:
     return min(starts) if starts else ""
 
 
-def files_written(changed: list, limit: int = 300, process: str = ""):
+# #52: a line of the runner's files-digests.tsv, or of Android's `sha256sum`.
+DIGEST_LINE = re.compile(r"([0-9a-f]{64}|not_a_file|empty|too_large|changed|not_read)(?:\t|  )(.+)")
+DIGEST_MAX = 50 * 1024 * 1024  # the runner's own limit for one file
+
+
+def file_digests(path: Path) -> dict | None:
+    """#52: path -> SHA-256 as the guest reported it, or why it took none. None when
+    the run has no such step (a run from before it, or one that ended early)."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    found = {}
+    for line in text(path, 1048576).splitlines()[:600]:
+        match = DIGEST_LINE.fullmatch(line)
+        if match:
+            found.setdefault(match.group(2), match.group(1))
+    return found
+
+
+def files_written(changed: list, limit: int = 300, process: str = "", digests: dict | None = None):
     """#4182: the files the run created or changed (path, size, mtime) for the
-    dashboard's Files panel; browser caches and the result folder left out."""
+    dashboard's Files panel; browser caches and the result folder left out.
+    #52: with the run's digests, each row has its SHA-256 or why it has none."""
     noise = (
         "/.cache/",
         "/var/lib/honeypot-result",
@@ -539,7 +558,19 @@ def files_written(changed: list, limit: int = 300, process: str = ""):
             at = datetime.fromtimestamp(float(parts[2]), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         except (ValueError, OverflowError, OSError):
             at = ""
-        out.append({"path": parts[0][:1024], "process": process, "at": at, "op": "written"})
+        row = {"path": parts[0][:1024], "process": process, "at": at, "op": "written"}
+        if digests is not None:
+            size = int(parts[1]) if parts[1].isdecimal() else None
+            found = "empty" if size == 0 else digests.get(parts[0])
+            if found is None:
+                found = "too_large" if size is not None and size > DIGEST_MAX else "not_read"
+            if size is not None:
+                row["size"] = size
+            if len(found) == 64:
+                row.update(sha256=found, digest_by="guest")
+            else:
+                row["digest_missing"] = found
+        out.append(row)
         if len(out) >= limit:
             break
     return out
@@ -1144,7 +1175,9 @@ def main():
     if tree:
         payload["process_tree"] = tree
     payload["payload_started_at"] = payload_started_at(result, tree)
-    written = files_written(changed, process=package)
+    written = files_written(
+        changed, process=package, digests=file_digests(result / "files-digests.tsv")
+    )
     if written:
         payload["files_written"] = written
     payload["network_summary"]["connections"] = connections(result / "network.pcap")

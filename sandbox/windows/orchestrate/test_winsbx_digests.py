@@ -51,7 +51,9 @@ class ExecutableDigests(unittest.TestCase):
     def test_the_row_keeps_who_wrote_it(self):
         events = (event(11), event(29, sha="a" * 64), event(29, path="C:\\t.exe", sha="b" * 64))
         rows = written(*events, origins=["sample", "sample", "tooling"])
-        self.assertEqual([(r["origin"], r["sha256"][0]) for r in rows], [("sample", "a"), ("tooling", "b")])
+        self.assertEqual(
+            [(r["origin"], r["sha256"][0]) for r in rows], [("sample", "a"), ("tooling", "b")]
+        )
 
 
 if __name__ == "__main__":

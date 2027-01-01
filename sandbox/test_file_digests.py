@@ -37,9 +37,7 @@ class Guest(unittest.TestCase):
                 timeout=90,
             )
             rows = (root / "files-digests.tsv").read_text().splitlines()
-            return {
-                Path(path).name: value for value, path in (row.split("\t", 1) for row in rows)
-            }
+            return {Path(path).name: value for value, path in (row.split("\t", 1) for row in rows)}
 
     def test_whole_files_get_their_digest_and_the_rest_a_reason(self):
         def make(root):
