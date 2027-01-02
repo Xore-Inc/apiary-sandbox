@@ -392,6 +392,7 @@ def purge_marker() -> dict:
         "artifacts": [
             {"type": "linux-job", "job": "linux-20270101T100000Z-" + SHA[:12]},
             {"type": "windows-job", "job": "windows-20270101T100000-" + SHA[:12]},
+            {"type": "ghosts-job", "job": "windows-ghosts-20270101T100000Z-" + SHA[:12]},
             {"type": "cape-result", "sha256": SHA},
         ],
     }
@@ -640,7 +641,7 @@ def refusal(route: str, request: dict, tmp: Path) -> str:
 # Values the backend's schema allows that this runner refuses today.
 REFUSED = {
     "linux-sandbox": {("browser", "edge"), ("browser", "ie")},
-    # The runner replaces "default" before it gets here; the backend does too.
+    # The backend replaces "default" before it writes the request; the runner refuses it.
     "windows-sandbox": {("browser", "default"), ("browser", "ie")},
     "browser-check": {("browser", "default"), ("browser", "ie")},
     "cape": set(),
@@ -807,6 +808,7 @@ class RequestsTest(unittest.TestCase):
         for job, pattern in (
             ("linux-20270101T100000Z-" + SHA[:12], purge.LINUX_JOB),
             ("windows-20270101T100000-" + SHA[:12], purge.WINDOWS_JOB),
+            ("windows-ghosts-20270101T100000Z-" + SHA[:12], purge.GHOSTS_JOB),
         ):
             self.assertTrue(pattern.match(job))
 
