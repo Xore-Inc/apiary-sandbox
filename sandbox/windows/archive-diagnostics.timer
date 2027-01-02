@@ -5,8 +5,9 @@ Description=Periodically archive old sandbox diagnostics.zip procmon.csv members
 # Daily is plenty -- this only ever touches zips already past
 # RESULTS_ARCHIVE_AFTER_DAYS (default 30 days) old, so there's no benefit
 # to checking more often than that age window moves.
-OnBootSec=15min
-OnUnitActiveSec=1d
+# A calendar timer, so that Persistent= makes up at the next start for a day
+# that was missed. Persistent= does nothing on the boot-relative triggers.
+OnCalendar=daily
 RandomizedDelaySec=30min
 Persistent=true
 Unit=archive-diagnostics.service
