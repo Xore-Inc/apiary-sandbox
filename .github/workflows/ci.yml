@@ -50,7 +50,7 @@ jobs:
         run: |
           uv venv -p 3.15.2 "$RUNNER_TEMP/venv"
           . "$RUNNER_TEMP/venv/bin/activate"
-          uv pip install pytest pyyaml
+          uv pip install pytest pyyaml jsonschema==4.26.0
           echo "$RUNNER_TEMP/venv/bin" >>"$GITHUB_PATH"
           # APIARY-4172: a Python process that touches a live path of a host that runs the
           # stack fails the job. The guard is APIARY's own, at a pinned commit.

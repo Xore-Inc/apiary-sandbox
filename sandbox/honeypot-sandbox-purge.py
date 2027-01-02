@@ -6,7 +6,7 @@ retention sweep writes one marker into the Linux sandbox request spool:
 
   * version 1, `<linux job>.purge`: one Linux sandbox job's files (phase 1);
   * version 2, `<run id>.purge`: every artifact of the run, by type
-    (run_purge.rs `Artifact`): linux-job, windows-job, cape-result,
+    (run_purge.rs `Artifact`): linux-job, windows-job, ghosts-job, cape-result,
     ghidra-result, revdeck-result, statictools-result, tool.
 
 Each entry is checked for its shape again and mapped to a fixed set of paths
@@ -14,7 +14,9 @@ under fixed roots. Nothing outside those paths is touched, symlinks are never
 followed, and a path that resolves elsewhere is kept and reported. A CAPE
 result also deletes its CAPE task through the CAPE API. Files a URL run's
 browser downloaded go with the Windows job unless another kept result lists
-them. For version 2 a receipt `purge-<run id>.receipt` (JSON) is written
+them. A GHOSTS job also takes its sample's artifact folder, which every GHOSTS
+job of that sample shares, but only when no other job's result or newer file
+is in it. For version 2 a receipt `purge-<run id>.receipt` (JSON) is written
 beside the Linux exports, which the backend reads: what was removed, and
 `verified` only when every listed path is gone. The backend deletes the run's
 index documents and the run only after that.
@@ -60,6 +62,9 @@ ROOTS = {
     "windows-runs": Path(
         os.environ.get("SANDBOX_WINDOWS_RUNS", "/var/lib/honeypot-windows-sandbox/runs")
     ),
+    "ghosts-export": Path(
+        os.environ.get("SANDBOX_GHOSTS_EXPORT", "/var/lib/honeypot-ghosts-sandbox/export")
+    ),
     "samples": Path(os.environ.get("SANDBOX_SAMPLES", "/var/lib/honeypot-sandbox/inbox/samples")),
     "cape-results": Path(os.environ.get("SANDBOX_CAPE_RESULTS", "/var/lib/honeypot-cape/results")),
     "ghidra-results": Path(
@@ -73,8 +78,12 @@ ROOTS = {
 }
 CAPE_DEFAULTS = Path(os.environ.get("CAPE_DEFAULTS", "/etc/default/honeypot-cape"))
 
-LINUX_JOB = re.compile(r"^linux-\d{8}T\d{6}Z-[0-9a-f]{12}$")
-WINDOWS_JOB = re.compile(r"^windows-\d{8}T\d{6}-[0-9a-f]{12}$")
+# Used with fullmatch and plain [0-9]: `$` also matches before a final newline
+# and \d takes any script's digits. tests: job-id-examples.json.
+LINUX_JOB = re.compile(r"^linux-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$")
+WINDOWS_JOB = re.compile(r"^windows-[0-9]{8}T[0-9]{6}-[0-9a-f]{12}$")
+GHOSTS_JOB = re.compile(r"^windows-ghosts-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$")
+JOB_KINDS = {"linux-job": LINUX_JOB, "windows-job": WINDOWS_JOB, "ghosts-job": GHOSTS_JOB}
 RUN_ID = re.compile(r"^run_[0-9a-f]{64}$")
 SHA = re.compile(r"^[0-9a-f]{64}$")
 KIND = "purge-run-artifacts"
@@ -103,6 +112,7 @@ WINDOWS_SUFFIXES = (
     ".screen.webm",
     ".screen.meta",
 )
+GHOSTS_SUFFIXES = (".json", ".cleanup", ".cleanup.new")
 CAPE_SUFFIXES = ("_cape.json", ".host.pcap", ".sslkeys.log", ".screen.webm", ".screen.meta")
 GHIDRA_SUFFIXES = (
     "_ghidra.json",
@@ -215,6 +225,51 @@ def windows_job(purge: Purge, job: str) -> None:
     purge.remove("windows-runs", job)
 
 
+def ghosts_jobs(purge: Purge, jobs: list[str]) -> None:
+    """GHOSTS results and clean-up receipts are named after their job. The
+    artifacts are not: they are in a folder named after the sample, which a later
+    job of that sample writes into again."""
+    root = ROOTS["ghosts-export"]
+    by_sample: dict[str, list[str]] = {}
+    for job in jobs:
+        by_sample.setdefault(job[-12:], []).append(job)
+    for prefix, own in by_sample.items():
+        written, sha = [], ""
+        for job in own:
+            result = root / f"{job}.json"
+            if result.is_file() and not result.is_symlink():
+                try:
+                    data = json.loads(result.read_bytes()[: 16 << 20])
+                    found = str(data.get("sha256", ""))
+                    if SHA.fullmatch(found) and found.startswith(prefix):
+                        sha = found
+                        written.append(result.stat().st_mtime_ns)
+                except (OSError, ValueError, AttributeError):
+                    pass
+        folder = root / sha
+        if sha and folder.is_dir() and not folder.is_symlink():
+            others = any(
+                GHOSTS_JOB.fullmatch(p.stem) and p.stem not in own
+                for p in root.glob(f"windows-ghosts-*-{prefix}.json")
+            )
+            try:
+                # A job writes its result after its artifacts, so a newer file
+                # belongs to a job that has no result yet.
+                newer = any(
+                    p.lstat().st_mtime_ns > max(written) for p in [folder, *folder.rglob("*")]
+                )
+            except OSError:
+                newer = True
+            if others or newer:
+                purge.kept.append(f"ghosts artifacts {prefix}: another run's files")
+            else:
+                purge.remove("ghosts-export", sha)
+        # Last: the result is what says which folder the job used.
+        for job in own:
+            for suffix in GHOSTS_SUFFIXES:
+                purge.remove("ghosts-export", job + suffix)
+
+
 def cape_config() -> tuple[str, str]:
     base, token = "http://127.0.0.1:8000", ""
     try:
@@ -273,12 +328,12 @@ def cape_result(purge: Purge, sha: str) -> None:
 
 def apply(artifact: dict, purge: Purge) -> None:
     kind = artifact.get("type")
-    if kind == "linux-job" and LINUX_JOB.match(str(artifact.get("job", ""))):
+    if kind == "linux-job" and LINUX_JOB.fullmatch(str(artifact.get("job", ""))):
         job = artifact["job"]
         for suffix in LINUX_SUFFIXES:
             purge.remove("linux-export", job + suffix)
         purge.remove("linux-results", job)
-    elif kind == "windows-job" and WINDOWS_JOB.match(str(artifact.get("job", ""))):
+    elif kind == "windows-job" and WINDOWS_JOB.fullmatch(str(artifact.get("job", ""))):
         windows_job(purge, artifact["job"])
     elif kind in (
         "cape-result",
@@ -286,7 +341,7 @@ def apply(artifact: dict, purge: Purge) -> None:
         "revdeck-result",
         "statictools-result",
         "tool",
-    ) and SHA.match(str(artifact.get("sha256", ""))):
+    ) and SHA.fullmatch(str(artifact.get("sha256", ""))):
         sha = artifact["sha256"]
         if kind == "cape-result":
             cape_result(purge, sha)
@@ -309,11 +364,11 @@ def validate(name: str, body: dict) -> tuple[int, str, list]:
     if body.get("kind") != KIND:
         raise ValueError("not a purge marker")
     if body.get("version") == 1:
-        if not LINUX_JOB.match(stem) or body.get("job") != stem:
+        if not LINUX_JOB.fullmatch(stem) or body.get("job") != stem:
             raise ValueError("marker body does not match its name")
         return 1, stem, [{"type": "linux-job", "job": stem}]
     if body.get("version") == 2:
-        if not RUN_ID.match(stem) or body.get("run_id") != stem:
+        if not RUN_ID.fullmatch(stem) or body.get("run_id") != stem:
             raise ValueError("marker body does not match its name")
         artifacts = body.get("artifacts")
         if (
@@ -345,8 +400,16 @@ def handle(marker: Path, force_dry_run: bool = False) -> dict:
     version, key, artifacts = validate(name, body)
     dry_run = force_dry_run or bool(body.get("dry_run"))
     purge = Purge(dry_run)
-    for artifact in artifacts:
-        apply(artifact, purge)  # shapes were all checked by precheck() first
+    ghosts = []
+    for artifact in artifacts:  # shapes were all checked by precheck() first
+        if artifact.get("type") == "ghosts-job" and GHOSTS_JOB.fullmatch(
+            str(artifact.get("job", ""))
+        ):
+            ghosts.append(artifact["job"])
+        else:
+            apply(artifact, purge)
+    # Together: two jobs of one sample share their artifact folder.
+    ghosts_jobs(purge, ghosts)
     left = purge.remaining()
     receipt = {
         "run_id": key if version == 2 else "",
@@ -389,14 +452,9 @@ def precheck(marker: Path) -> None:
     _, _, artifacts = validate(marker.name, body)
     for artifact in artifacts:
         kind = artifact.get("type")
-        ok = (
-            (kind == "linux-job" and LINUX_JOB.match(str(artifact.get("job", ""))))
-            or (kind == "windows-job" and WINDOWS_JOB.match(str(artifact.get("job", ""))))
-            or (
-                kind
-                in ("cape-result", "ghidra-result", "revdeck-result", "statictools-result", "tool")
-                and SHA.match(str(artifact.get("sha256", "")))
-            )
+        ok = (kind in JOB_KINDS and JOB_KINDS[kind].fullmatch(str(artifact.get("job", "")))) or (
+            kind in ("cape-result", "ghidra-result", "revdeck-result", "statictools-result", "tool")
+            and SHA.fullmatch(str(artifact.get("sha256", "")))
         )
         if not ok or set(artifact) - {"type", "job", "sha256"}:
             raise ValueError(f"artifact {artifact!r} has no known shape")
