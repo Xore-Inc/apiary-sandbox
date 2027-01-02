@@ -91,7 +91,9 @@ file -b "$sample" >"$result/file-type.txt"
 md5sum "$sample" >"$result/sample.md5"
 sha1sum "$sample" >"$result/sample.sha1"
 uname -a >"$result/kernel.txt"
-find /etc /home /opt /tmp /var/tmp -xdev -printf '%p\t%s\t%T@\n' 2>/dev/null | sort >"$result/files-before.tsv"
+# One byte order for both lists and for comm: in a locale, Ubuntu 26.04's sort and comm disagree,
+# and files nobody touched were listed as changed.
+find /etc /home /opt /tmp /var/tmp -xdev -printf '%p\t%s\t%T@\n' 2>/dev/null | LC_ALL=C sort >"$result/files-before.tsv"
 ps auxww >"$result/processes-before.txt"
 ss -H -t -u -n -a -p >"$result/sockets-before.txt" 2>&1 || true
 
@@ -573,8 +575,8 @@ printf '%s\n' "$status" >"$result/exit-status.txt"
 
 ps auxww >"$result/processes-after.txt"
 ss -H -t -u -n -a -p >"$result/sockets-after.txt" 2>&1 || true
-find /etc /home /opt /tmp /var/tmp -xdev -printf '%p\t%s\t%T@\n' 2>/dev/null | sort >"$result/files-after.tsv"
-comm -13 "$result/files-before.tsv" "$result/files-after.tsv" >"$result/files-created-or-changed.tsv" || true
+find /etc /home /opt /tmp /var/tmp -xdev -printf '%p\t%s\t%T@\n' 2>/dev/null | LC_ALL=C sort >"$result/files-after.tsv"
+LC_ALL=C comm -13 "$result/files-before.tsv" "$result/files-after.tsv" >"$result/files-created-or-changed.tsv" || true
 # #4182: what the run wrote, from the guest itself. The report's stdout gets the first bytes of
 # each small text file the run created or changed under /home and /tmp (browser, desktop and
 # cache noise left out), so the results show the content of a marker file, not only its path.
