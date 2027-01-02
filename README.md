@@ -22,9 +22,15 @@ pins the commit they are run from.
 `scripts/lib/task-container.sh` is a copy of the file in APIARY, which owns it.
 Change it there first and copy it here.
 
+## What the backend relies on
+
+[`contract/`](contract/README.md) holds the versioned run options and result
+and status formats. The backend pins a copy.
+
 ## Tests
 
-Python 3.15, with `pytest` and `pyyaml`. Linting, formatting and the public-repository
+Python 3.15, with `pytest`, `pyyaml` and `jsonschema` (MIT, used by the
+contract tests only). Linting, formatting and the public-repository
 checks come from the shared workflows of apiary-build.
 `.github/workflows/ci.yml` lists every command. Checks that need KVM (network
 mode gates, guest isolation, golden images) run on the host, not in CI.
