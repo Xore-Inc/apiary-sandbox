@@ -19,6 +19,11 @@ URL_SHA = "c" * 64
 DL = "d" * 64
 WJOB = "windows-20261202T033944-cccccccccccc"
 LJOB = "linux-20261202T033944Z-bbbbbbbbbbbb"
+# Same bytes as the backend's copy (windows-job-id-examples.json).
+EXAMPLES = json.loads((HERE / "job-id-examples.json").read_text())
+GSHA = "c" * 12 + "1" * 52
+GJOB = "windows-ghosts-20261202T033944Z-cccccccccccc"
+GLATER = "windows-ghosts-20261202T050000Z-cccccccccccc"
 
 
 class PurgeTests(unittest.TestCase):
@@ -150,6 +155,55 @@ class PurgeTests(unittest.TestCase):
             json.dumps({"version": 2, "kind": purge.KIND, "run_id": RUN, "artifacts": []})
         )
         self.assertEqual(purge.main([]), 1)
+
+    def test_the_job_ids_of_the_shared_examples(self):
+        for kind in ("windows-job", "ghosts-job"):
+            for job in EXAMPLES[kind]:
+                self.marker([{"type": kind, "job": job}])
+                purge.precheck(self.pending / f"{RUN}.purge")
+            other = [j for k, v in EXAMPLES.items() if k != kind for j in v]
+            for job in other:
+                with self.subTest(kind=kind, job=job), self.assertRaises(ValueError):
+                    self.marker([{"type": kind, "job": job}])
+                    purge.precheck(self.pending / f"{RUN}.purge")
+
+    def ghosts_run(self, job, at):
+        folder = self.roots["ghosts-export"]
+        (folder / GSHA).mkdir(exist_ok=True)
+        for path, text in (
+            (folder / GSHA / "ghosts_activity.json", "{}"),
+            (folder / f"{job}.cleanup", "{}"),
+            (folder / f"{job}.json", json.dumps({"job": job, "sha256": GSHA})),
+        ):
+            path.write_text(text)
+            os.utime(path, (at, at))
+        os.utime(folder / GSHA, (at, at))
+
+    def ghosts_left(self, jobs):
+        self.marker([{"type": "ghosts-job", "job": job} for job in jobs])
+        self.assertEqual(purge.main([]), 0)
+        receipt = json.loads((self.receipts / f"purge-{RUN}.receipt").read_text())
+        self.assertTrue(receipt["verified"], receipt)
+        return sorted(p.name for p in self.roots["ghosts-export"].iterdir())
+
+    def test_a_ghosts_job_takes_its_own_files_only(self):
+        self.ghosts_run(GJOB, 1000)
+        self.ghosts_run(GLATER, 2000)
+        later = [GSHA, f"{GLATER}.cleanup", f"{GLATER}.json"]
+        self.assertEqual(self.ghosts_left([GJOB]), sorted(later))
+        # The Windows job of the same sample is another run.
+        self.assertTrue((self.roots["windows-export"] / f"{WJOB}.json").exists())
+
+    def test_the_last_ghosts_jobs_of_a_sample_take_its_folder(self):
+        self.ghosts_run(GJOB, 1000)
+        self.ghosts_run(GLATER, 2000)
+        self.assertEqual(self.ghosts_left([GLATER, GJOB]), [])
+
+    def test_a_ghosts_folder_written_since_is_kept(self):
+        self.ghosts_run(GJOB, 1000)
+        # A later job that has collected its artifacts and has no result yet.
+        os.utime(self.roots["ghosts-export"] / GSHA / "ghosts_activity.json", (3000, 3000))
+        self.assertEqual(self.ghosts_left([GJOB]), [GSHA])
 
     def test_version_one_markers_still_work(self):
         path = self.pending / f"{LJOB}.purge"

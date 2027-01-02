@@ -7,6 +7,7 @@ taken and were dropped as "already queued". A job is now named by its run, and
 the shared sample stays until no queued or running job needs it.
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -14,6 +15,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 WORKER = HERE / "worker.sh"
@@ -217,6 +219,30 @@ class WorkerQueueTests(unittest.TestCase):
         for name in ("install-worker.sh", "install-run-targets.sh"):
             self.assertIn("scripts/lib/task-container.sh", (HERE / name).read_text())
         self.assertNotIn("docker exec hp-", WORKER.read_text())
+
+
+class QueueStatusTests(unittest.TestCase):
+    """The queue's status file holds what a finished result would hold."""
+
+    def test_a_run_that_hides_its_source_has_no_name_and_no_origin(self):
+        spec = importlib.util.spec_from_file_location("status_export", HERE / "status-export.py")
+        status_export = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(status_export)
+        cases = {
+            "hidden": ({"run_options": {"hide_source": True}}, ("", "")),
+            "shown": ({"run_options": {"hide_source": False}}, ("web", "a.exe")),
+            "older": ({}, ("web", "a.exe")),
+            "odd": ({"run_options": "x"}, ("web", "a.exe")),
+        }
+        for state in ("queued", "running", "failed"):
+            for case, (options, expected) in cases.items():
+                with self.subTest(state=state, case=case), tempfile.TemporaryDirectory() as tmp:
+                    (Path(tmp) / state).mkdir()
+                    job = {"sha256": SHA, "source": "web", "capture_name": "a.exe", **options}
+                    (Path(tmp) / state / f"{SHA}.json").write_text(json.dumps(job))
+                    with mock.patch.object(status_export, "INBOX", Path(tmp)):
+                        row = status_export.request_rows(state)[0]
+                    self.assertEqual((row["source"], row["capture_name"]), expected)
 
 
 if __name__ == "__main__":

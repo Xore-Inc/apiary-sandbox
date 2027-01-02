@@ -29,13 +29,15 @@ def request_rows(state):
             run_options = item.get("run_options")
             if not isinstance(run_options, dict):
                 run_options = {}
+            # As export-result.py writes a finished run: no name and no origin.
+            hide_source = bool(run_options.get("hide_source"))
             if len(sha256) != 64 or any(char not in "0123456789abcdef" for char in sha256):
                 continue
             rows.append(
                 {
                     "sha256": sha256,
-                    "source": str(item.get("source", ""))[:64],
-                    "capture_name": str(item.get("capture_name", ""))[:128],
+                    "source": "" if hide_source else str(item.get("source", ""))[:64],
+                    "capture_name": "" if hide_source else str(item.get("capture_name", ""))[:128],
                     "requested_at": str(item.get("requested_at", ""))[:64],
                     # APIARY#4582: the workbench run a job belongs to, so a
                     # queued or failed job is shown on its own run only.
